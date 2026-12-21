@@ -291,7 +291,7 @@ function compareBox(r, res) {
     wrap.replaceChildren(status);
     try {
       const dice = r.dice.flatMap((d) => Array(d.count).fill(d.id));
-      const resp = await fetch("/api/badge-effects", {
+      const resp = await fetch("api/badge-effects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dice, goal: res.goal, target: res.target, badges: candidateBadges().map((b) => b.id) }),
@@ -372,7 +372,7 @@ async function run() {
   btn.disabled = true;
   setProgress(0, "Starting…");
   try {
-    const r = await fetch("/api/optimize", {
+    const r = await fetch("api/optimize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ inventory, goal: state.goal, target: state.target, top_n: state.topN,
@@ -390,7 +390,7 @@ async function run() {
 
 async function pollJob(jobId, onProgress) {
   for (;;) {
-    const r = await fetch(`/api/jobs/${jobId}`);
+    const r = await fetch(`api/jobs/${jobId}`);
     const job = await api(r, "Lost the job");
     onProgress(job.progress, job.message);
     if (job.status === "done") return job.result;
@@ -441,7 +441,7 @@ function badgeNote() {
 // ------------------------------------------------------------ init
 async function init() {
   load();
-  const [r, rb] = await Promise.all([fetch("/api/dice"), fetch("/api/badges")]);
+  const [r, rb] = await Promise.all([fetch("api/dice"), fetch("api/badges")]);
   const data = await r.json();
   state.badges = (await rb.json()).badges;
   for (const b of state.badges) state.badgeById[b.id] = b;
@@ -502,7 +502,7 @@ async function importSave(file) {
   btn.disabled = true;
   importStatus("", [`Reading ${file.name}…`]);
   try {
-    const r = await fetch("/api/import-save", {
+    const r = await fetch("api/import-save", {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,

@@ -84,6 +84,8 @@ Pick the badge you'll play with (one per game, as in the game). Each result row 
 
 The app is meant to run locally. API writes from other websites are refused (the `Origin` header must match), save uploads must be `application/octet-stream`, save decompression never inflates past the size the file declares, and at most 3 searches can be queued at once.
 
+To host it publicly, set `KCD2_POSTS_PER_MINUTE` (for example 30) to cap API POSTs per visitor, and run uvicorn with `--proxy-headers` behind the reverse proxy so the limit counts real visitors. The page uses relative URLs, so it can be served under a path such as `/dice/` by a proxy that strips the prefix.
+
 ## Known limits
 
 - Dice have no properties beyond their face weights. The item tables, quest scripts and UI text in the 1.5.6 game files show nothing else. Descriptions like the Lu/Ci/Fer "sisters", St. Stephen's "blessing", the tooth dice and Painter's dice (quest items) are flavour text.

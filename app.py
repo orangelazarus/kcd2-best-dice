@@ -3,7 +3,9 @@
 Run:  .venv/bin/uvicorn app:app --port 8000
 """
 import logging
+import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Literal, Optional
@@ -46,6 +48,43 @@ async def same_origin_only(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
             return JSONResponse({"detail": "Cross-site requests are not allowed."}, status_code=403)
+    return await call_next(request)
+
+
+class PostRateLimit:
+    """At most `per_minute` API POSTs per client IP in any 60-second window (0 = no limit).
+    Behind a reverse proxy, run uvicorn with --proxy-headers so the client IP is the visitor's."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self.hits: Dict[str, List[float]] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, ip: str) -> bool:
+        if self.per_minute <= 0:
+            return True
+        now = time.monotonic()
+        with self.lock:
+            if len(self.hits) > 10000:  # drop idle visitors so the table can't grow forever
+                self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 60}
+            recent = [t for t in self.hits.get(ip, []) if now - t < 60]
+            if len(recent) >= self.per_minute:
+                self.hits[ip] = recent
+                return False
+            recent.append(now)
+            self.hits[ip] = recent
+            return True
+
+
+post_limit = PostRateLimit(int(os.environ.get("KCD2_POSTS_PER_MINUTE", "0")))
+
+
+@app.middleware("http")
+async def rate_limit_posts(request: Request, call_next):
+    if request.method == "POST" and request.url.path.startswith("/api/"):
+        ip = request.client.host if request.client else "?"
+        if not post_limit.allow(ip):
+            return JSONResponse({"detail": "Too many requests. Wait a minute and try again."}, status_code=429)
     return await call_next(request)
 
 

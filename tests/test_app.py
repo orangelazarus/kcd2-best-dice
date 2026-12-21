@@ -88,3 +88,20 @@ def test_unexpected_job_errors_are_hidden():
             break
         time.sleep(0.05)
     assert jobs.get(jid)["error"] == "The solver failed unexpectedly."
+
+
+def test_post_rate_limit():
+    limit = webapp.PostRateLimit(2)
+    assert limit.allow("1.2.3.4") and limit.allow("1.2.3.4")
+    assert not limit.allow("1.2.3.4")
+    assert limit.allow("5.6.7.8")  # counted per visitor
+    assert webapp.PostRateLimit(0).allow("1.2.3.4")  # 0 = off (the local default)
+
+
+def test_rate_limited_posts_are_429(monkeypatch):
+    monkeypatch.setattr(webapp, "post_limit", webapp.PostRateLimit(1))
+    body = {"dice": ["ordinary"] * 6, "target": 1000}
+    assert client.post("/api/evaluate", json=body).status_code == 200
+    r = client.post("/api/evaluate", json=body)
+    assert r.status_code == 429 and "detail" in r.json()
+    assert client.get("/api/dice").status_code == 200  # reads are never limited
