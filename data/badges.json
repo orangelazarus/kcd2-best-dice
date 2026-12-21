@@ -1,0 +1,492 @@
+{
+ "game_version": "1.5.6",
+ "source": "Badge items and texts: Tables.pak (item.xml, item__dlc.xml) and English_xml.pak of KCD2 1.5.6. Formation points and Headstart fractions: WHGame.dll.",
+ "badges": [
+  {
+   "id": "formation-tin",
+   "name": "Carpenter's Advantage badge",
+   "tier": "tin",
+   "kind": "formation",
+   "item_id": "f953cb01-8f55-4075-a16a-f1e3a4001a9e",
+   "text": "You gain a new dice formation called the Cut, consisting of 3+5.",
+   "model": {
+    "type": "passive",
+    "formation": {
+     "name": "the Cut",
+     "faces": [
+      3,
+      5
+     ],
+     "points": 200
+    },
+    "source": "200 points: default of the game setting wh_pl_DicePlumbFormationsScore in WHGame.dll"
+   }
+  },
+  {
+   "id": "formation-silver",
+   "name": "Executioner's Advantage badge",
+   "tier": "silver",
+   "kind": "formation",
+   "item_id": "a16e6c86-2970-4106-a25b-9e4ffa181972",
+   "text": "You gain a new dice combination called The Gallows, which consists of 4, 5 and 6.",
+   "model": {
+    "type": "passive",
+    "formation": {
+     "name": "the Gallows",
+     "faces": [
+      4,
+      5,
+      6
+     ],
+     "points": 400
+    },
+    "source": "400 points: default of the game setting wh_pl_DiceSilverFormationsScore in WHGame.dll"
+   }
+  },
+  {
+   "id": "formation-gold",
+   "name": "Priest's Advantage badge",
+   "tier": "gold",
+   "kind": "formation",
+   "item_id": "d9d807a4-58d1-4504-a904-7c2c8d15c092",
+   "text": "You gain a new dice formation called The Eye, consisting of the values 1, 3 and 5.",
+   "model": {
+    "type": "passive",
+    "formation": {
+     "name": "the Eye",
+     "faces": [
+      1,
+      3,
+      5
+     ],
+     "points": 500
+    },
+    "source": "500 points: default of the game setting wh_pl_DiceGoldFormationsScore in WHGame.dll"
+   }
+  },
+  {
+   "id": "emperor-gold",
+   "name": "Gold Emperor's badge",
+   "tier": "gold",
+   "kind": "emperor",
+   "item_id": "24da7902-d6be-4410-b774-e8907fe71714",
+   "text": "Using this badge, you will gain triple points for every 1+1+1 dice combination. Emperors don't lose.",
+   "model": {
+    "type": "passive",
+    "kind_mult": {
+     "face": 1,
+     "mult": 3
+    }
+   }
+  },
+  {
+   "id": "tyche-gold",
+   "name": "Gold Tyche badge",
+   "tier": "gold",
+   "kind": "tyche",
+   "item_id": "44cd24ab-28c5-4835-bd45-3bd87c49a89f",
+   "text": "If you roll three sixes in a game, you’ll always earn double points for them.",
+   "model": {
+    "type": "passive",
+    "kind_mult": {
+     "face": 6,
+     "mult": 2
+    }
+   }
+  },
+  {
+   "id": "resurrection-tin",
+   "name": "Tin Resurrection badge",
+   "tier": "tin",
+   "kind": "resurrection",
+   "item_id": "859204c7-683e-4238-97d6-dafcd7aec3ed",
+   "text": "After an unlucky throw, use this badge to throw again. Can be used  once per game.",
+   "model": {
+    "type": "charge",
+    "action": "resurrect",
+    "uses": 1
+   }
+  },
+  {
+   "id": "resurrection-silver",
+   "name": "Silver Resurrection badge",
+   "tier": "silver",
+   "kind": "resurrection",
+   "item_id": "3acd1712-9ab9-44f1-a0c9-275e89f1b2c3",
+   "text": "When a throw doesn't go your way, use this badge to throw again. Can be used twice per game.",
+   "model": {
+    "type": "charge",
+    "action": "resurrect",
+    "uses": 2
+   }
+  },
+  {
+   "id": "resurrection-gold",
+   "name": "Gold Resurrection badge",
+   "tier": "gold",
+   "kind": "resurrection",
+   "item_id": "b26e6c86-2970-4106-a25b-9e4ffa181979",
+   "text": "After an unlucky throw, you can throw again. Can be used three times per game.",
+   "model": {
+    "type": "charge",
+    "action": "resurrect",
+    "uses": 3
+   }
+  },
+  {
+   "id": "doppelganger-silver",
+   "name": "Silver Doppelganger badge",
+   "tier": "silver",
+   "kind": "doppelganger",
+   "item_id": "a16e6c86-2970-4106-a25b-9f4ffa181982",
+   "text": "You double the score of your last throw. Can be used twice per game.",
+   "model": {
+    "type": "charge",
+    "action": "double_throw",
+    "uses": 2
+   }
+  },
+  {
+   "id": "doppelganger-gold",
+   "name": "Gold Doppelganger badge",
+   "tier": "gold",
+   "kind": "doppelganger",
+   "item_id": "1ee30641-d703-4556-80d9-db9ece7cbfd3",
+   "text": "Using this badge will double the point value of your last throw. Can be used three times per game.",
+   "model": {
+    "type": "charge",
+    "action": "double_throw",
+    "uses": 3
+   }
+  },
+  {
+   "id": "warlord-tin",
+   "name": "Tin Warlord badge",
+   "tier": "tin",
+   "kind": "warlord",
+   "item_id": "f16e6c86-2970-4106-a25b-9f4ffa181983",
+   "text": "Used to gain a quarter more points from your turn. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "multiply_turn",
+    "mult": 1.25,
+    "uses": 1
+   }
+  },
+  {
+   "id": "warlord-silver",
+   "name": "Silver Warlord badge",
+   "tier": "silver",
+   "kind": "warlord",
+   "item_id": "140fae91-d3dd-44e7-b51f-7b335644631c",
+   "text": "Using this badge will grant you 50% more points this round. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "multiply_turn",
+    "mult": 1.5,
+    "uses": 1
+   }
+  },
+  {
+   "id": "warlord-gold",
+   "name": "Gold Warlord badge",
+   "tier": "gold",
+   "kind": "warlord",
+   "item_id": "a16e6c86-2970-4106-a25b-9f4ffa181983",
+   "text": "You double the score of your turn. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "multiply_turn",
+    "mult": 2.0,
+    "uses": 1
+   }
+  },
+  {
+   "id": "fortune-tin",
+   "name": "Tin Fortune badge",
+   "tier": "tin",
+   "kind": "fortune",
+   "item_id": "3b1384f8-36bf-453b-8f17-66fb360a72f9",
+   "text": "After your throw, you can reroll a die of your choosing. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "reroll",
+    "max_dice": 1,
+    "uses": 1
+   }
+  },
+  {
+   "id": "fortune-silver",
+   "name": "Silver Fortune badge",
+   "tier": "silver",
+   "kind": "fortune",
+   "item_id": "8a88ac39-471b-4088-8826-5a47adf6c16c",
+   "text": "After your throw, you can reroll up to 2 dice Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "reroll",
+    "max_dice": 2,
+    "uses": 1
+   }
+  },
+  {
+   "id": "fortune-gold",
+   "name": "Gold Fortune badge",
+   "tier": "gold",
+   "kind": "fortune",
+   "item_id": "d55221a0-e40c-11ec-8fea-0242ac120002",
+   "text": "After your throw, you can reroll up to three dice. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "reroll",
+    "max_dice": 3,
+    "uses": 1
+   }
+  },
+  {
+   "id": "wedding",
+   "name": "Gold Wedding badge",
+   "tier": "gold",
+   "kind": "fortune",
+   "item_id": "bb8ecc03-acc5-4ae6-8459-163fb3f8af39",
+   "text": "A memento of Agnes and Olda's big day. Using it allows you to reroll up to three dice. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "reroll",
+    "max_dice": 3,
+    "uses": 1
+   }
+  },
+  {
+   "id": "swapout-silver",
+   "name": "Silver Swap-out badge",
+   "tier": "silver",
+   "kind": "swapout",
+   "item_id": "0e292c1d-5d8b-4030-9b47-9dfc0779b095",
+   "text": "After your throw, you can reroll a die of your choosing. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "reroll",
+    "max_dice": 1,
+    "uses": 1
+   }
+  },
+  {
+   "id": "swapout-gold",
+   "name": "Gold Swap-out badge",
+   "tier": "gold",
+   "kind": "swapout",
+   "item_id": "6692bde3-cd11-48e6-a796-06e6cda4a690",
+   "text": "After your throw, you can reroll two dice with the same value. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "reroll_pair",
+    "uses": 1
+   }
+  },
+  {
+   "id": "transmutation-tin",
+   "name": "Tin Transmutation badge",
+   "tier": "tin",
+   "kind": "transmutation",
+   "item_id": "a0a9d335-44c5-4664-af92-558cf97d8283",
+   "text": "After your throw, you can change a die of your choosing to a 3. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "set_face",
+    "face": 3,
+    "uses": 1
+   }
+  },
+  {
+   "id": "transmutation-silver",
+   "name": "Silver Transmutation badge",
+   "tier": "silver",
+   "kind": "transmutation",
+   "item_id": "57ddd40b-3fbd-4bb3-8556-0f9ee5247f40",
+   "text": "After your throw, you can change a die of your choosing to a five. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "set_face",
+    "face": 5,
+    "uses": 1
+   }
+  },
+  {
+   "id": "transmutation-gold",
+   "name": "Gold Transmutation badge",
+   "tier": "gold",
+   "kind": "transmutation",
+   "item_id": "f16e6c86-2970-4106-a21c-9f4ffa181983",
+   "text": "After your throw, change a die of your choosing to a 1. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "set_face",
+    "face": 1,
+    "uses": 1
+   }
+  },
+  {
+   "id": "balatro-tin",
+   "name": "Tin Balatro's badge",
+   "tier": "tin",
+   "kind": "balatro",
+   "item_id": "dd9d4349-9713-4a79-960c-859e60ed2e13",
+   "text": "On a die with the symbol of a joker or devil's head, you can change the result to the given symbol. Can be used once per game.",
+   "model": {
+    "type": "charge",
+    "action": "to_joker",
+    "uses": 1
+   }
+  },
+  {
+   "id": "balatro-silver",
+   "name": "Silver Balatro's badge",
+   "tier": "silver",
+   "kind": "balatro",
+   "item_id": "48fd950c-294c-439c-96f3-2d6baf88ceb6",
+   "text": "On a die with the symbol of a joker or devil's head, you can change the result to the given symbol. Can be used twice per game.",
+   "model": {
+    "type": "charge",
+    "action": "to_joker",
+    "uses": 2
+   }
+  },
+  {
+   "id": "balatro-gold",
+   "name": "Gold Balatro's badge",
+   "tier": "gold",
+   "kind": "balatro",
+   "item_id": "493e9946-4ec1-40ca-bde2-07fa5fa40307",
+   "text": "On a die with the symbol of a joker or devil's head, you can change the result to the given symbol. Can be used thrice per game.",
+   "model": {
+    "type": "charge",
+    "action": "to_joker",
+    "uses": 3
+   }
+  },
+  {
+   "id": "might-tin",
+   "name": "Tin Might badge",
+   "tier": "tin",
+   "kind": "might",
+   "item_id": "6b6575d6-a553-43a3-9ad1-5ccc900e23ad",
+   "text": "Use it to add one extra die to your throw. Can be used once per game.",
+   "model": {
+    "type": "none",
+    "why": "Adds a seventh die to a throw. The game doesn't say which die is added or whether it stays for the rest of the turn, so it isn't modelled."
+   }
+  },
+  {
+   "id": "bird-king",
+   "name": "Bird King's badge",
+   "tier": "silver",
+   "kind": "might",
+   "item_id": "b7e10a4a-08f8-4582-b71e-b562c72fe8da",
+   "text": "The badge of the rightful king of the birds will allow you to roll an additional die. Can be used twice per game.",
+   "model": {
+    "type": "none",
+    "why": "Adds a seventh die to a throw. The game doesn't say which die is added or whether it stays for the rest of the turn, so it isn't modelled."
+   }
+  },
+  {
+   "id": "might-silver",
+   "name": "Silver Might badge",
+   "tier": "silver",
+   "kind": "might",
+   "item_id": "a16e6c86-2970-4106-a25b-9b4ffa181977",
+   "text": "Using it will allow you to roll one extra die. Can be used twice per game.",
+   "model": {
+    "type": "none",
+    "why": "Adds a seventh die to a throw. The game doesn't say which die is added or whether it stays for the rest of the turn, so it isn't modelled."
+   }
+  },
+  {
+   "id": "might-gold",
+   "name": "Gold Might badge",
+   "tier": "gold",
+   "kind": "might",
+   "item_id": "6d2453f5-e251-4604-ae1e-863322604399",
+   "text": "Using it will allow you to roll one extra die. Can be used three times per game.",
+   "model": {
+    "type": "none",
+    "why": "Adds a seventh die to a throw. The game doesn't say which die is added or whether it stays for the rest of the turn, so it isn't modelled."
+   }
+  },
+  {
+   "id": "headstart-tin",
+   "name": "Tin Headstart badge",
+   "tier": "tin",
+   "kind": "headstart",
+   "item_id": "a16e6c86-2970-4106-a25b-9f4ffa181972",
+   "text": "You gain a small point lead at the start of the game.",
+   "model": {
+    "type": "headstart",
+    "fraction": 0.05,
+    "source": "5% of the target score: WHGame.dll badge value table (subtype 0 = Headstart: 0.05 / 0.1 / 0.2 by tier), applied as score += (int)(target × fraction) at the start of the game"
+   }
+  },
+  {
+   "id": "headstart-silver",
+   "name": "Silver Headstart badge",
+   "tier": "silver",
+   "kind": "headstart",
+   "item_id": "34a822bc-21b5-4b7f-9088-be794b94d4e3",
+   "text": "Use it to get a moderate point lead at the start of the game.",
+   "model": {
+    "type": "headstart",
+    "fraction": 0.1,
+    "source": "10% of the target score: WHGame.dll badge value table (subtype 0 = Headstart: 0.05 / 0.1 / 0.2 by tier), applied as score += (int)(target × fraction) at the start of the game"
+   }
+  },
+  {
+   "id": "headstart-gold",
+   "name": "Gold Headstart badge",
+   "tier": "gold",
+   "kind": "headstart",
+   "item_id": "b9d08c7e-94cf-48ea-a82e-6abdf8c48b33",
+   "text": "Using this badge will give you a large point lead at the start of the game.",
+   "model": {
+    "type": "headstart",
+    "fraction": 0.2,
+    "source": "20% of the target score: WHGame.dll badge value table (subtype 0 = Headstart: 0.05 / 0.1 / 0.2 by tier), applied as score += (int)(target × fraction) at the start of the game"
+   }
+  },
+  {
+   "id": "defence-tin",
+   "name": "Tin Defence badge",
+   "tier": "tin",
+   "kind": "defence",
+   "item_id": "b16e6c86-2970-4106-a25b-9e4ffa181972",
+   "text": "Use to cancel the effect of your opponent's tin badge.",
+   "model": {
+    "type": "none",
+    "why": "Cancels your opponent's badge. It doesn't change your own scoring."
+   }
+  },
+  {
+   "id": "defence-silver",
+   "name": "Silver Defence badge",
+   "tier": "silver",
+   "kind": "defence",
+   "item_id": "f654fdda-783a-4460-8c66-a6d2b5927820",
+   "text": "Use to cancel the effect of your opponent's Silver badge in the game.",
+   "model": {
+    "type": "none",
+    "why": "Cancels your opponent's badge. It doesn't change your own scoring."
+   }
+  },
+  {
+   "id": "defence-gold",
+   "name": "Gold Defence badge",
+   "tier": "gold",
+   "kind": "defence",
+   "item_id": "b26e6c86-2970-4106-a25b-9e4ffa181972",
+   "text": "Use to cancel the effect of your opponent's gold badge.",
+   "model": {
+    "type": "none",
+    "why": "Cancels your opponent's badge. It doesn't change your own scoring."
+   }
+  }
+ ]
+}
