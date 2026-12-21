@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KCD2 Best Dice</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>KCD2 Best Dice</h1>
+      <p class="sub">Which six dice score most, using exact optimal play, built from the dice you own.</p>
+    </div>
+    <p class="data-note" id="data-note"></p>
+  </header>
+
+  <main class="layout">
+    <section class="inventory" aria-labelledby="inv-h">
+      <div class="section-head">
+        <h2 id="inv-h">Your dice</h2>
+        <p class="hint">Untick dice you don't have. Set how many you own (6 if you have plenty).</p>
+      </div>
+      <div class="import-box">
+        <button type="button" class="import-btn" id="btn-import">Import my dice &amp; badges from a save…</button>
+        <input type="file" id="save-file" accept=".whs" hidden>
+        <p class="import-help" id="import-status">
+          Pick a <code>.whs</code> save to tick exactly the dice Henry carries and list his badges. On PC the saves are in
+          <code>%USERPROFILE%\Saved Games\kingdomcome2\saves\playline0</code>; the newest file is your latest save.
+          The file is only read, never changed.
+        </p>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Search dice…" aria-label="Search dice">
+        <label class="toggle"><input type="checkbox" id="only-owned"> Show owned only</label>
+        <div class="toolbar-buttons">
+          <button type="button" class="ghost" id="btn-all">Tick all</button>
+          <button type="button" class="ghost" id="btn-none">Untick all</button>
+          <button type="button" class="ghost" id="btn-reset">Reset to 6 each</button>
+        </div>
+      </div>
+      <p class="inv-summary" id="inv-summary"></p>
+      <div class="dice-grid" id="dice-grid"></div>
+    </section>
+
+    <aside class="side">
+      <div class="panel settings">
+        <h2>Goal</h2>
+        <div class="goal-options" role="radiogroup">
+          <label class="goal"><input type="radio" name="goal" value="avg" checked>
+            <span><strong>Highest average per turn</strong><br>
+            <small>Expected points banked per turn (points past the target don't count).</small></span></label>
+          <label class="goal"><input type="radio" name="goal" value="reach">
+            <span><strong>Best chance to reach the target</strong><br>
+            <small>Probability of scoring the target in a single turn.</small></span></label>
+        </div>
+        <div class="row">
+          <label for="target">Target points</label>
+          <input type="number" id="target" min="100" max="20000" step="50" value="4000">
+        </div>
+        <div class="badge-pick">
+          <label for="badge">Badge you'll play with</label>
+          <select id="badge"><option value="">No badge</option></select>
+          <p class="badge-note" id="badge-note"></p>
+        </div>
+        <div class="row">
+          <label for="top-n">Sets to show</label>
+          <select id="top-n"><option>10</option><option selected>20</option><option>50</option></select>
+        </div>
+        <button type="button" class="primary" id="btn-run">Find best sets</button>
+        <p class="error" id="error" role="alert" hidden></p>
+      </div>
+
+      <div class="panel results" id="results-panel">
+        <h2>Best sets</h2>
+        <div class="progress" id="progress" hidden>
+          <div class="bar"><div class="fill" id="progress-fill"></div></div>
+          <p id="progress-msg"></p>
+        </div>
+        <p class="result-meta" id="result-meta"></p>
+        <div id="results"><p class="empty">Pick your dice and press <em>Find best sets</em>.</p></div>
+      </div>
+
+      <details class="panel about">
+        <summary>How it works &amp; assumptions</summary>
+        <div id="about-body">
+          <p>For every candidate set, the solver computes <strong>optimal play</strong> for a whole turn: which scoring dice to keep after each throw and when to stop. It considers every possible throw exactly; nothing is simulated.</p>
+          <ul>
+            <li><strong>Points:</strong> single 1 = 100, single 5 = 50; 1–5 = 500, 2–6 = 750, 1–6 = 1500; three of a kind = face × 100 (three 1s = 1000), doubled for each extra die. Pairs score nothing.</li>
+            <li>Every kept die must score. An empty throw loses the turn. When all six dice have scored you throw all six again.</li>
+            <li><strong>Jokers</strong> (the devil's head on the Devil's head and Tengri's dice, Jimbo's face on Balatro's die): wild, they join any combination or straight but score nothing alone. The game files define all three the same way.</li>
+            <li>Every die is just its face odds. The game files give dice no other properties: descriptions like the Lu/Ci/Fer "sisters", St. Stephen's "blessing" or the tooth dice are flavour text.</li>
+            <li>One turn at a time: it doesn't account for the opponent's score.</li>
+            <li><strong>Badges</strong> (you play a game with one):
+              <ul>
+                <li><em>Always-on</em> badges are exact: formations (the Cut 3+5 = 200, the Gallows 4+5+6 = 400, the Eye 1+3+5 = 500; values from the game's code), Emperor (1+1+1 ×3) and Tyche (6+6+6 ×2). A joker can stand in for a value, and a formation can appear more than once in one keep.</li>
+                <li><em>Limited-use</em> badges: the turn is solved exactly with one use available. A use is worth the difference in an average turn. The <em>game estimate</em> spreads the uses over the turns you need to reach the target (at most one per turn). The search runs without the badge, then the best sets are re-ranked with it.</li>
+                <li>Readings of the badge texts: Resurrection rethrows the same dice and keeps the turn's points; Doppelganger counts one keep twice; Warlord multiplies the points you bank; Fortune, Wedding and Swap-out reroll dice once, then you keep from the new throw; Balatro only works on dice with a joker face.</li>
+                <li><em>Headstart</em>: you start with 5% (tin), 10% (silver) or 20% (gold) of the target, values from the game's code. For the reach goal the turn only has to make the rest; for the average it's added over a game.</li>
+                <li>Not modelled: Might (the game doesn't say which die is added or for how long) and Defence (it only cancels the opponent's badge).</li>
+              </ul>
+            </li>
+            <li>Small inventories are searched <strong>exhaustively</strong>. With many dice there can be millions of sets, so it screens each die, searches the most promising ones in full, then tries every one-die swap. That result is marked <em>best found</em>.</li>
+          </ul>
+        </div>
+      </details>
+    </aside>
+  </main>
+
+  <template id="die-card-tpl">
+    <div class="die-card">
+      <div class="die-top">
+        <label class="die-check"><input type="checkbox"><span class="die-name"></span></label>
+        <div class="badges"></div>
+      </div>
+      <div class="faces"></div>
+      <div class="qty">
+        <button type="button" class="qty-btn" data-d="-1" aria-label="Fewer">−</button>
+        <input type="number" min="1" max="6" value="6" aria-label="Quantity">
+        <button type="button" class="qty-btn" data-d="1" aria-label="More">+</button>
+      </div>
+    </div>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
