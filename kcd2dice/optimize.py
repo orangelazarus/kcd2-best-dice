@@ -21,6 +21,7 @@ import uuid
 from collections import OrderedDict
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from . import diskcache
 from .badges import BADGES, Badge, charge_values, game_estimate, headstart_points, remaining_target
 from .dice import DICE
 from .scoring import BASE_RULES, Rules
@@ -78,14 +79,32 @@ def evaluate_cached(loadouts: Iterable[Loadout], goal: str, target: int,
             todo.append(lo)
         else:
             out[lo] = hit
+    disk = diskcache.get() if todo else None
+    if disk is not None:
+        try:
+            found = disk.get_many([(lo, goal, target, rules.key) for lo in todo])
+        except Exception as e:
+            diskcache.disable(e)
+            disk, found = None, {}
+        for (lo, _, _, _), r in found.items():
+            CACHE.put((lo, goal, target, rules), r)
+            out[lo] = r
+        todo = [lo for lo in todo if lo not in out]
     done = len(out)
     if progress:
         progress(done)
     for i in range(0, len(todo), BATCH):
         chunk = todo[i:i + BATCH]
-        for lo, r in zip(chunk, evaluate(chunk, goal, target, rules)):
+        solved = list(zip(chunk, evaluate(chunk, goal, target, rules)))
+        for lo, r in solved:
             CACHE.put((lo, goal, target, rules), r)
             out[lo] = r
+        if disk is not None:
+            try:
+                disk.put_many(((lo, goal, target, rules.key), r) for lo, r in solved)
+            except Exception as e:
+                diskcache.disable(e)
+                disk = None
         done += len(chunk)
         if progress:
             progress(done)
