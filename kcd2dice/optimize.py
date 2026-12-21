@@ -12,8 +12,11 @@ Badges: a passive badge changes the scoring rules used throughout the search
 A Headstart badge lowers the target of the "reach" search to what is still needed;
 for "avg" it doesn't change the ranking and is reported as a game estimate.
 """
+import logging
 import threading
 import time
+
+import numpy as np
 import uuid
 from collections import OrderedDict
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -23,11 +26,16 @@ from .dice import DICE
 from .scoring import BASE_RULES, Rules
 from .solver import N_SLOTS, evaluate
 
+log = logging.getLogger("kcd2dice")
+
 EXHAUSTIVE_LIMIT = 8000
 BATCH = 480
 LOCAL_SEARCH_SEEDS = 12
 LOCAL_SEARCH_ROUNDS = 8
 RERANK_MIN = 20
+CHARGE_EXACT_LIMIT = 240   # solve every set with a limited-use badge when there are at most this many
+CHARGE_SWAP_ROUNDS = 2     # then one-die swaps, scored with the badge
+CHARGE_SWAP_BATCH = 48
 
 Loadout = Tuple[str, ...]
 ProgressFn = Callable[[float, str], None]
@@ -35,7 +43,7 @@ ProgressFn = Callable[[float, str], None]
 
 # ---------------------------------------------------------------- caching
 class _Cache:
-    def __init__(self, cap: int = 400_000):
+    def __init__(self, cap: int = 150_000):  # ~0.5 KB per entry
         self.cap = cap
         self.data: "OrderedDict[tuple, dict]" = OrderedDict()
         self.lock = threading.Lock()
@@ -137,12 +145,52 @@ def _rank_key(r: dict) -> Tuple[float, float]:
 
 
 # ---------------------------------------------------------------- search
+def _merge_equivalent(inv: Dict[str, int]) -> Tuple[Dict[str, int], Dict[str, List[str]]]:
+    """Dice with the same face odds (and joker) are interchangeable for the solver.
+    Returns (inventory over one representative per class, rep -> members by preference)."""
+    classes: Dict[tuple, List[str]] = {}
+    for d in inv:
+        sig = tuple(np.round(DICE[d].probs, 12))
+        classes.setdefault(sig, []).append(d)
+    merged: Dict[str, int] = {}
+    members: Dict[str, List[str]] = {}
+    for group in classes.values():
+        group.sort(key=lambda d: (-inv[d], d != "ordinary", DICE[d].name.lower()))
+        rep = group[0]
+        merged[rep] = min(N_SLOTS, sum(inv[d] for d in group))
+        members[rep] = group
+    return merged, members
+
+
+def _expand(row: dict, inv: Dict[str, int], members: Dict[str, List[str]]) -> dict:
+    """Replace each representative die in a result row by dice you own, and list the
+    interchangeable alternatives (same odds)."""
+    dice = []
+    for entry in row["dice"]:
+        group = members.get(entry["id"], [entry["id"]])
+        left = entry["count"]
+        used = []
+        for d in group:
+            if left == 0:
+                break
+            take = min(left, inv[d])
+            used.append((d, take))
+            left -= take
+        for d, take in used:
+            alts = [DICE[x].name for x in group if x != d]
+            dice.append({"id": d, "name": DICE[d].name, "count": take, **({"same_odds": alts} if alts else {})})
+    dice.sort(key=lambda x: (-x["count"], x["name"]))
+    return {**row, "dice": dice}
+
+
 def optimize(inv: Dict[str, int], goal: str = "avg", target: int = 4000, top_n: int = 20,
              progress: ProgressFn = lambda f, msg: None, badge_id: Optional[str] = None) -> dict:
     inv = {d: max(0, min(int(q), N_SLOTS)) for d, q in inv.items() if d in DICE}
     inv = {d: q for d, q in inv.items() if q > 0}
     if sum(inv.values()) < N_SLOTS:
         raise ValueError("You need at least 6 dice in total.")
+    owned = inv
+    inv, members = _merge_equivalent(owned)
     badge = _badge(badge_id)
     rules = badge.rules if badge else BASE_RULES
     charge = badge is not None and badge.type == "charge"
@@ -238,10 +286,10 @@ def optimize(inv: Dict[str, int], goal: str = "avg", target: int = 4000, top_n: 
                     for lo in top]
         target = full_target
     elif charge:
-        pool = [lo for lo, _ in ranked[:max(top_n, RERANK_MIN)]]
-        _progress(search_share, f"Solving the {badge.name} for the best {len(pool)} sets")
-        info = _charge_info(badge, [(lo, evaluated[lo]) for lo in pool], goal, target)
-        order = sorted(pool, key=lambda lo: (info[lo]["rank_value"], evaluated[lo]["avg_points"]), reverse=True)
+        info, charge_exact = _charge_search(badge, inv, ranked, evaluated, exact, total, goal, target,
+                                            top_n, lambda f, msg: _progress(search_share + (1 - search_share) * f, msg))
+        exact = exact and charge_exact
+        order = sorted(info, key=lambda lo: (info[lo]["rank_value"], evaluated[lo]["avg_points"]), reverse=True)
         rows = [_format(lo, evaluated[lo], info[lo]) for lo in order[:top_n]]
     else:
         rows = [_format(lo, r) for lo, r in ranked[:top_n]]
@@ -254,9 +302,43 @@ def optimize(inv: Dict[str, int], goal: str = "avg", target: int = 4000, top_n: 
         "goal": goal,
         "target": target,
         "badge": badge.to_json() if badge else None,
-        "reranked": RERANK_MIN if charge else None,
-        "results": rows,
+        "results": [_expand(r, owned, members) for r in rows],
     }
+
+
+def _charge_search(badge: Badge, inv: Dict[str, int], ranked, evaluated: Dict[Loadout, dict], exact: bool,
+                   total: int, goal: str, target: int, top_n: int, progress: ProgressFn):
+    """Solve a limited-use badge for the sets most likely to be best with it.
+    Every set when there are few (exact); otherwise the best plain sets, for
+    Balatro's badge also the best sets with a joker die, then one-die swaps
+    scored with the badge. Returns (info per solved set, exact)."""
+    if exact and total <= CHARGE_EXACT_LIMIT:
+        progress(0.0, f"Solving the {badge.name} for all {total} sets")
+        return _charge_info(badge, [(lo, evaluated[lo]) for lo, _ in ranked], goal, target), True
+    pool = [lo for lo, _ in ranked[:max(top_n, RERANK_MIN)]]
+    if badge.model["action"] == "to_joker":
+        jokers = [lo for lo, _ in ranked if any(DICE[d].joker for d in lo)]
+        pool += [lo for lo in jokers[:RERANK_MIN] if lo not in pool]
+    progress(0.0, f"Solving the {badge.name} for the {len(pool)} most promising sets")
+    info = _charge_info(badge, [(lo, evaluated[lo]) for lo in pool], goal, target)
+    best_key = lambda lo: (info[lo]["rank_value"], evaluated[lo]["avg_points"])  # noqa: E731
+    for rnd in range(CHARGE_SWAP_ROUNDS):
+        seeds = sorted(info, key=best_key, reverse=True)[:2]
+        cand = list(dict.fromkeys(nb for lo in seeds for nb in _neighbours(lo, inv) if nb not in info))
+        if not cand:
+            break
+        evaluated.update(evaluate_cached(cand, goal, target))
+        cand.sort(key=lambda lo: _rank_key(evaluated[lo]), reverse=True)
+        batch = cand[:CHARGE_SWAP_BATCH]
+        if badge.model["action"] == "to_joker":
+            batch += [lo for lo in cand[CHARGE_SWAP_BATCH:] if any(DICE[d].joker for d in lo)][:CHARGE_SWAP_BATCH // 2]
+        progress(0.5 + 0.5 * rnd / CHARGE_SWAP_ROUNDS,
+                 f"Trying {len(batch)} one-die swaps with the {badge.name} (round {rnd + 1})")
+        before = best_key(seeds[0])
+        info.update(_charge_info(badge, [(lo, evaluated[lo]) for lo in batch], goal, target))
+        if best_key(max(info, key=best_key)) <= before:
+            break
+    return info, False
 
 
 def _badge(badge_id: Optional[str]) -> Optional[Badge]:
@@ -302,11 +384,11 @@ def _headstart_info(badge: Badge, plain: dict, reduced: Optional[dict], goal: st
 def _charge_info(badge: Badge, sets: List[Tuple[Loadout, dict]], goal: str, target: int) -> Dict[Loadout, dict]:
     vals = charge_values([(lo, badge) for lo, _ in sets], goal, target)
     out: Dict[Loadout, dict] = {}
-    for (lo, r), (v0, v1) in zip(sets, vals):
+    for (lo, r), (v0, v1, q) in zip(sets, vals):
         info = {"id": badge.id, "type": "charge", "uses": badge.uses,
-                "without": v0, "with": v1, "per_use": v1 - v0}
+                "without": v0, "with": v1, "per_use": v1 - v0, "spend_chance": q}
         if goal == "avg":
-            est = game_estimate(r["avg_points"], v1 - v0, badge.uses, target)
+            est = game_estimate(r["avg_points"], v1 - v0, badge.uses, target, q)
             info.update(est)
             info["rank_value"] = est["effective_avg"]
         else:
@@ -333,11 +415,11 @@ def badge_effects(loadout: Sequence[str], goal: str, target: int, badge_ids: Seq
     if charges:
         progress(0.2, f"Solving {len(charges)} limited-use badge{'s' if len(charges) > 1 else ''}")
         vals = charge_values([(lo, b) for b in charges], goal, target)
-        for b, (v0, v1) in zip(charges, vals):
+        for b, (v0, v1, q) in zip(charges, vals):
             row = {"badge": b.to_json(), "id": b.id, "type": "charge", "uses": b.uses,
-                   "without": v0, "with": v1, "per_use": v1 - v0}
+                   "without": v0, "with": v1, "per_use": v1 - v0, "spend_chance": q}
             if goal == "avg":
-                est = game_estimate(plain["avg_points"], v1 - v0, b.uses, target)
+                est = game_estimate(plain["avg_points"], v1 - v0, b.uses, target, q)
                 row.update(est)
                 row["rank_value"] = est["effective_avg"]
             else:
@@ -388,12 +470,19 @@ def evaluate_one(loadout: Sequence[str], goal: str, target: int) -> dict:
 
 
 # ---------------------------------------------------------------- jobs
-class Jobs:
-    """Background optimisation jobs, run one at a time (the solver uses every core)."""
+class JobsBusy(RuntimeError):
+    """Too many jobs are already queued."""
 
-    def __init__(self, keep: int = 50):
+
+class Jobs:
+    """Background optimisation jobs, run one at a time (the solver uses every core).
+    At most max_pending jobs may be queued or running; more are refused."""
+
+    def __init__(self, keep: int = 50, max_pending: int = 3):
         self.jobs: "OrderedDict[str, dict]" = OrderedDict()
         self.keep = keep
+        self.max_pending = max_pending
+        self.pending = 0
         self.lock = threading.Lock()
         self.run_lock = threading.Lock()
 
@@ -406,6 +495,9 @@ class Jobs:
         job = {"id": jid, "status": "queued", "progress": 0.0, "message": "Waiting for the solver",
                "result": None, "error": None}
         with self.lock:
+            if self.pending >= self.max_pending:
+                raise JobsBusy("The solver is busy with other searches. Try again when they finish.")
+            self.pending += 1
             self.jobs[jid] = job
             while len(self.jobs) > self.keep:
                 self.jobs.popitem(last=False)
@@ -421,9 +513,16 @@ class Jobs:
                 try:
                     job["result"] = fn(prog)
                     job["status"] = "done"
-                except Exception as e:  # surfaced to the UI
+                except ValueError as e:  # bad input: surfaced to the UI as is
                     job["status"] = "error"
                     job["error"] = str(e)
+                except Exception:
+                    log.exception("Job %s failed", jid)
+                    job["status"] = "error"
+                    job["error"] = "The solver failed unexpectedly."
+                finally:
+                    with self.lock:
+                        self.pending -= 1
 
         threading.Thread(target=run, daemon=True).start()
         return jid

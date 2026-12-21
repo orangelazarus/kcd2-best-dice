@@ -2,33 +2,69 @@
 
 Run:  .venv/bin/uvicorn app:app --port 8000
 """
+import logging
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Literal, Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from kcd2dice.badges import BADGE_LIST, BADGES
 from kcd2dice.dice import DICE, DICE_LIST, catalogue_meta
-from kcd2dice.optimize import Jobs, badge_effects, evaluate_one
+from kcd2dice.optimize import Jobs, JobsBusy, badge_effects, evaluate_one
 from kcd2dice.savefile import SaveError, read_save
 
 STATIC = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="KCD2 Best Dice")
+@asynccontextmanager
+async def lifespan(_app):
+    # Compile (or load the cached) numba kernels without blocking startup. The
+    # solver serialises kernel calls, so a search started meanwhile just waits.
+    threading.Thread(target=lambda: evaluate_one(["ordinary"] * 6, "avg", 4000), daemon=True).start()
+    yield
+
+
+app = FastAPI(title="KCD2 Best Dice", lifespan=lifespan)
 MAX_SAVE_BYTES = 64 * 1024 * 1024
 jobs = Jobs()
 
 
+log = logging.getLogger("kcd2dice")
+
+
+@app.middleware("http")
+async def same_origin_only(request: Request, call_next):
+    """Refuse API writes from other websites. A page on another origin can still send
+    'simple' cross-site POSTs to this local server; browsers always attach Origin to them."""
+    if request.method != "GET" and request.url.path.startswith("/api/"):
+        origin = request.headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+            return JSONResponse({"detail": "Cross-site requests are not allowed."}, status_code=403)
+    return await call_next(request)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    log.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse({"detail": "Something went wrong on the server."}, status_code=500)
+
+
+@app.exception_handler(JobsBusy)
+async def jobs_busy(request: Request, exc: JobsBusy):
+    return JSONResponse({"detail": str(exc)}, status_code=429)
+
+
 def _clean_target(target: int) -> int:
-    target = int(round(target / 50.0)) * 50
+    """Validate first (any size of int is accepted by the model), then snap to the 50 grid."""
     if not 100 <= target <= 20000:
         raise HTTPException(400, "Target must be between 100 and 20,000 points.")
-    return target
+    return (target + 25) // 50 * 50
 
 
 class OptimizeRequest(BaseModel):
@@ -56,11 +92,6 @@ def _check_badge(badge_id: Optional[str]) -> None:
     if badge_id is not None and badge_id not in BADGES:
         raise HTTPException(400, f"Unknown badge: {badge_id}")
 
-
-@app.on_event("startup")
-def _warm_up() -> None:
-    # Compile (or load the cached) numba kernels without blocking startup.
-    threading.Thread(target=lambda: evaluate_one(["ordinary"] * 6, "avg", 4000), daemon=True).start()
 
 
 @app.get("/api/dice")
@@ -117,6 +148,9 @@ def post_evaluate(req: EvaluateRequest):
 @app.post("/api/import-save")
 async def post_import_save(request: Request):
     """Body: the raw bytes of a KCD2 .whs save. Returns the dice and badges in Henry's inventory."""
+    ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype != "application/octet-stream":  # not a CORS-safelisted type: no blind cross-site uploads
+        raise HTTPException(415, "Send the save as application/octet-stream.")
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk

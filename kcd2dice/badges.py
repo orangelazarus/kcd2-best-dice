@@ -39,7 +39,7 @@ from numba import njit, prange
 
 from .dice import DICE
 from .scoring import BASE_RULES, DEVIL, N_FACES, Rules
-from .solver import FACE_PW, FULL, MAX_KEEP_UNITS, N_SLOTS, NM, UNIT, _slot_arrays, score_table
+from .solver import FACE_PW, FULL, MAX_KEEP_UNITS, N_SLOTS, NM, SOLVER_LOCK, UNIT, _slot_arrays, score_table
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "badges.json"
 
@@ -127,10 +127,11 @@ BADGE_LIST: List[Badge] = list(BADGES.values())  # file order: by kind, then tie
 
 # ---------------------------------------------------------------- one-use turn DP
 @njit(cache=True)
-def _best_keep(fc, slots, k, m, t, table, score_tab, pw, mult, idx, kmask):
+def _best_keep(fc, slots, k, m, t, table, score_tab, pw, mult, idx, kmask, bi):
     """Best table value over the valid keeps of one throw (face codes fc[0..k-1] on
     the given slots of mask m), with keep points multiplied by mult. -1 if it busts.
-    idx and kmask are scratch arrays of length >= 64 with idx[0] = kmask[0] = 0."""
+    idx and kmask are scratch arrays of length >= 64 with idx[0] = kmask[0] = 0.
+    bi[0] receives the table index of the best keep."""
     best = -1.0
     for sub in range(1, 1 << k):
         i = 0
@@ -144,9 +145,11 @@ def _best_keep(fc, slots, k, m, t, table, score_tab, pw, mult, idx, kmask):
             nm = m & ~kmask[sub]
             if nm == 0:
                 nm = FULL
-            v = table[(t + mult * sc) * NM + nm]
+            i2 = (t + mult * sc) * NM + nm
+            v = table[i2]
             if v > best:
                 best = v
+                bi[0] = i2
     return best
 
 
@@ -165,13 +168,15 @@ def _avg_axis(src, dst, n, stride, nf, pr):
 @njit(cache=True)
 def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                   action, param_i, param_f):
-    """Value of a turn from six fresh dice, without (v0) and with (v1) one badge use.
+    """Value of a turn from six fresh dice, without (v0) and with (v1) one badge use
+    available, and the probability (q) that the turn actually spends it.
     Values are in units of 50 for the 'avg' goal, probabilities for 'reach'."""
     W = T + 2 * MAX_KEEP_UNITS
     top = 1.0 if goal_reach else float(T)
     V0 = np.empty((W + 1) * NM)
     V1 = np.empty((W + 1) * NM)
     C0 = np.zeros(T * NM)  # value of throwing (no banking) from (t, m)
+    U1 = np.zeros((W + 1) * NM)  # chance the use gets spent from (t, m), following V1's choices
     for i in range(T * NM, (W + 1) * NM):
         V0[i] = top
         V1[i] = top
@@ -190,6 +195,7 @@ def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
     stride = np.empty(N_SLOTS, dtype=np.int64)
     idx = np.zeros(NM, dtype=np.int64)
     kmask = np.zeros(NM, dtype=np.int64)
+    bi = np.zeros(1, dtype=np.int64)
 
     for phase in range(2):
         for t in range(T - 1, -1, -1):
@@ -210,7 +216,7 @@ def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                     for o in range(n):
                         for i in range(k):
                             fc[i] = faces[slots[i], ctr[i]]
-                        b = _best_keep(fc, slots, k, m, t, V0, score_tab, pw, 1, idx, kmask)
+                        b = _best_keep(fc, slots, k, m, t, V0, score_tab, pw, 1, idx, kmask, bi)
                         B[o] = b if b > 0.0 else 0.0
                         j = 0
                         while j < k:
@@ -255,6 +261,7 @@ def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                                         OPT[o] = M2[o]
 
                 cont = 0.0
+                cont_u = 0.0
                 for i in range(k):
                     ctr[i] = 0
                 for o in range(n):
@@ -263,21 +270,25 @@ def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                         fc[i] = faces[slots[i], ctr[i]]
                         p *= probs[slots[i], ctr[i]]
                     if phase == 0:
-                        b = _best_keep(fc, slots, k, m, t, V0, score_tab, pw, 1, idx, kmask)
+                        b = _best_keep(fc, slots, k, m, t, V0, score_tab, pw, 1, idx, kmask, bi)
                         if b > 0.0:
                             cont += p * b
                     else:
-                        b = _best_keep(fc, slots, k, m, t, V1, score_tab, pw, 1, idx, kmask)  # keep the use
+                        b = _best_keep(fc, slots, k, m, t, V1, score_tab, pw, 1, idx, kmask, bi)  # keep the use
+                        u = U1[bi[0]] if b >= 0.0 else 0.0
                         if action == 1:
                             if b < 0.0:
                                 b = C0[t * NM + m]
+                                u = 1.0
                         elif action == 2:
-                            b2 = _best_keep(fc, slots, k, m, t, V0, score_tab, pw, 2, idx, kmask)
+                            b2 = _best_keep(fc, slots, k, m, t, V0, score_tab, pw, 2, idx, kmask, bi)
                             if b2 > b:
                                 b = b2
+                                u = 1.0
                         elif reroll:
                             if OPT[o] > b:
                                 b = OPT[o]
+                                u = 1.0
                         elif action == 6 or action == 7:
                             for i in range(k):
                                 if action == 6 and fc[i] == param_i:
@@ -287,11 +298,13 @@ def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                                 for q in range(k):
                                     fc2[q] = fc[q]
                                 fc2[i] = param_i if action == 6 else 7
-                                b2 = _best_keep(fc2, slots, k, m, t, V0, score_tab, pw, 1, idx, kmask)
+                                b2 = _best_keep(fc2, slots, k, m, t, V0, score_tab, pw, 1, idx, kmask, bi)
                                 if b2 > b:
                                     b = b2
+                                    u = 1.0
                         if b > 0.0:
                             cont += p * b
+                        cont_u += p * u
                     j = 0
                     while j < k:
                         ctr[j] += 1
@@ -311,23 +324,30 @@ def _charge_solve(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                     C0[t * NM + m] = cont
                     V0[t * NM + m] = bank if (t > 0 and bank >= cont) else cont
                 else:
-                    V1[t * NM + m] = bank if (t > 0 and bank >= cont) else cont
-    return V0[FULL], V1[FULL]
+                    if t > 0 and bank >= cont:
+                        V1[t * NM + m] = bank
+                        U1[t * NM + m] = 1.0 if action == 3 else 0.0  # Warlord is spent on banking
+                    else:
+                        V1[t * NM + m] = cont
+                        U1[t * NM + m] = cont_u
+    return V0[FULL], V1[FULL], U1[FULL]
 
 
 @njit(parallel=True, cache=True, nogil=True)
 def _charge_batch(faces, probs, nfaces, joker_ok, score_tab, pw, T, goal_reach,
                   action, param_i, param_f, out):
     for b in prange(faces.shape[0]):
-        v0, v1 = _charge_solve(faces[b], probs[b], nfaces[b], joker_ok[b], score_tab, pw, T,
-                               goal_reach, action[b], param_i[b], param_f[b])
+        v0, v1, q = _charge_solve(faces[b], probs[b], nfaces[b], joker_ok[b], score_tab, pw, T,
+                                  goal_reach, action[b], param_i[b], param_f[b])
         out[b, 0] = v0
         out[b, 1] = v1
+        out[b, 2] = q
 
 
 def charge_values(jobs: Sequence[tuple], goal: str, target: int) -> List[tuple]:
-    """jobs: (loadout, badge) pairs with charge badges. Returns (v0, v1) per job:
-    per-turn points for 'avg', probabilities for 'reach'."""
+    """jobs: (loadout, badge) pairs with charge badges. Returns (v0, v1, q) per job:
+    the turn's value without and with one use available (per-turn points for
+    'avg', probabilities for 'reach'), and the chance q that the turn spends it."""
     if not jobs:
         return []
     T = max(1, int(target) // UNIT)
@@ -349,11 +369,13 @@ def charge_values(jobs: Sequence[tuple], goal: str, target: int) -> List[tuple]:
         action[j] = ACTIONS[m["action"]]
         param_i[j] = m.get("max_dice") or m.get("face") or 0
         param_f[j] = m.get("mult", 1.0)
-    out = np.zeros((nb, 2))
-    _charge_batch(faces, probs, nfaces, joker_ok, score_table(BASE_RULES), FACE_PW, T,
-                  goal == "reach", action, param_i, param_f, out)
+    out = np.zeros((nb, 3))
+    table = score_table(BASE_RULES)
+    with SOLVER_LOCK:
+        _charge_batch(faces, probs, nfaces, joker_ok, table, FACE_PW, T,
+                      goal == "reach", action, param_i, param_f, out)
     scale = UNIT if goal == "avg" else 1.0
-    return [(float(a) * scale, float(b) * scale) for a, b in out]
+    return [(float(a) * scale, float(b) * scale, float(q)) for a, b, q in out]
 
 
 def headstart_points(target: int, fraction: float) -> int:
@@ -368,11 +390,39 @@ def remaining_target(target: int, fraction: float) -> int:
     return max(UNIT, int(math.ceil(rest / UNIT)) * UNIT)
 
 
-def game_estimate(avg_turn: float, per_use: float, uses: int, target: int) -> dict:
-    """Points a limited-use badge adds over a game to `target` (avg goal only):
-    each use is worth per_use, at most one use per expected turn."""
+def turns_with_use(turns: float, uses: int, q: float) -> float:
+    """Expected number of turns, out of `turns` (may be fractional), that start with
+    at least one of `uses` left, if each such turn spends one with probability q."""
+    if turns <= 0:
+        return 0.0
+    q = min(max(q, 0.0), 1.0)
+    full = int(math.floor(turns))
+    total = 0.0
+    dist = [1.0] + [0.0] * uses  # dist[j] = P(j uses spent so far), j == uses absorbs
+    for k in range(full + 1):
+        avail = sum(dist[:uses])
+        total += avail * (1.0 if k < full else turns - full)
+        nxt = [0.0] * (uses + 1)
+        for j in range(uses):
+            nxt[j] += dist[j] * (1 - q)
+            nxt[j + 1] += dist[j] * q
+        nxt[uses] += dist[uses]
+        dist = nxt
+    return total
+
+
+def game_estimate(avg_turn: float, per_turn: float, uses: int, target: int, q: float = 1.0) -> dict:
+    """Points a badge adds over a game to `target` (avg goal only).
+
+    per_turn: what having a use available is worth in one turn (V1 - V0).
+    q: chance a turn spends the use; an unspent use carries over to the next turn.
+    turns: target / average per turn, an approximation of the game's length.
+    The turn model spends a use whenever that helps the current turn; it doesn't
+    weigh saving it for a later turn."""
     turns = target / avg_turn if avg_turn > 0 else float("inf")
-    used = min(float(uses), turns)
-    gain = used * per_use
-    return {"turns": turns, "game_gain": gain,
-            "effective_avg": avg_turn + (gain / turns if turns > 0 and turns != float("inf") else 0.0)}
+    if turns == float("inf"):
+        return {"turns": turns, "turns_with_use": 0.0, "game_gain": 0.0, "effective_avg": avg_turn}
+    covered = turns_with_use(turns, uses, q)
+    gain = covered * per_turn
+    return {"turns": turns, "turns_with_use": covered, "game_gain": gain,
+            "effective_avg": avg_turn + gain / turns}

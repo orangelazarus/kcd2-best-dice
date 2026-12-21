@@ -33,6 +33,9 @@ FULL = NM - 1
 FACE_PW = np.array([7 ** f for f in range(N_FACES)], dtype=np.int64)  # face code f -> FACE_PW[f-1]
 _TABLES: Dict[Rules, np.ndarray] = {}
 _TABLES_LOCK = threading.Lock()
+# The parallel kernels must not run on two threads at once: numba's fallback
+# "workqueue" threading layer (no OpenMP/TBB) aborts the process if they do.
+SOLVER_LOCK = threading.Lock()
 
 
 def score_table(rules: Rules = BASE_RULES) -> np.ndarray:
@@ -187,9 +190,22 @@ def _enumerate(faces, probs, nfaces, grp, canon, score_table, pw, fill,
 
 
 @njit(cache=True)
+def _same_keys(o1, o2, o_start, e_key):
+    n = o_start[o1 + 1] - o_start[o1]
+    if n != o_start[o2 + 1] - o_start[o2]:
+        return False
+    for k in range(n):
+        if e_key[o_start[o1] + k] != e_key[o_start[o2] + k]:
+            return False
+    return True
+
+
+@njit(cache=True)
 def _dedupe(o_prob, o_start, e_key, mask_first):
     """Merge outcomes of the same mask whose keep options are identical
-    (e.g. they differ only in dice that cannot score); their probabilities add up."""
+    (e.g. they differ only in dice that cannot score); their probabilities add up.
+    Outcomes are grouped by a hash, then compared entry by entry, so a hash
+    collision can never merge different outcomes."""
     n_out = o_prob.shape[0]
     h = np.empty(n_out, dtype=np.uint64)
     for o in range(n_out):
@@ -211,20 +227,29 @@ def _dedupe(o_prob, o_start, e_key, mask_first):
         if b == a:
             continue
         order = np.argsort(h[a:b]) + a
+        n = b - a
+        used = np.zeros(n, dtype=np.bool_)
         i = 0
-        while i < b - a:
-            o = order[i]
-            p = o_prob[o]
+        while i < n:
             j = i + 1
-            while j < b - a and h[order[j]] == h[o]:
-                p += o_prob[order[j]]
+            while j < n and h[order[j]] == h[order[i]]:
                 j += 1
-            u_prob[nu] = p
-            u_start[nu] = ne
-            for e in range(o_start[o], o_start[o + 1]):
-                u_key[ne] = e_key[e]
-                ne += 1
-            nu += 1
+            # order[i:j] share a hash; merge only those whose keep lists are really equal
+            for x in range(i, j):
+                if used[x]:
+                    continue
+                o = order[x]
+                p = o_prob[o]
+                for y in range(x + 1, j):
+                    if not used[y] and _same_keys(o, order[y], o_start, e_key):
+                        p += o_prob[order[y]]
+                        used[y] = True
+                u_prob[nu] = p
+                u_start[nu] = ne
+                for e in range(o_start[o], o_start[o + 1]):
+                    u_key[ne] = e_key[e]
+                    ne += 1
+                nu += 1
             i = j
     u_first[NM] = nu
     u_start[nu] = ne
@@ -343,8 +368,9 @@ def evaluate(loadouts: List[Sequence[str]], goal: str = "avg", target: int = 400
             raise ValueError("a loadout needs exactly 6 dice")
         faces[b], probs[b], nfaces[b], grp[b] = _slot_arrays(lo)
     out = np.zeros((B, 4))
-    _solve_batch(faces, probs, nfaces, grp, score_table(rules), FACE_PW, target_units,
-                 goal == "reach", out)
+    table = score_table(rules)
+    with SOLVER_LOCK:
+        _solve_batch(faces, probs, nfaces, grp, table, FACE_PW, target_units, goal == "reach", out)
     res = []
     for b in range(B):
         g, a, r, bust = out[b]

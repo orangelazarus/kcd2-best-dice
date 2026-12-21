@@ -94,3 +94,19 @@ def test_real_save_smoke():
         res = read_save(f.read())
     assert res["info"]["game_version"]
     assert all(d in DICE for d in res["dice"])
+
+
+def test_zip_bomb_is_rejected_without_inflating():
+    import resource
+    bomb = zlib.compress(b"\0" * (64 * 1024 * 1024), 9)  # ~64 KB that inflates to 64 MB
+    raw = struct.pack("<II", 0xFFFFFFFF, 4) + b"<x/>" + struct.pack("<II", len(bomb), 1) + bomb + b"0XBP" + b"\0" * 60
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    with pytest.raises(SaveError, match="chunk size"):
+        read_save(raw)
+    assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 32 * 1024  # KB
+
+
+def test_item_guid_at_end_of_data():
+    guid = uuid.UUID(DICE["odd"].item_id).bytes_le
+    p = _entity(b"Dude", _record("odd") + guid)  # a bare GUID right at the end of Henry
+    assert read_save(_whs(p))["dice"] == {"odd": 1}

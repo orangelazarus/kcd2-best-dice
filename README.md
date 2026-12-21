@@ -22,7 +22,7 @@ Tests: `.venv/bin/python -m pytest -q`
 - **Goals:**
   - *Highest average per turn:* expected points banked, counting points only up to the target.
   - *Best chance to reach the target:* probability of banking the target in one turn.
-- **Search** (`kcd2dice/optimize.py`): if your dice allow at most 8,000 different sets, every one is solved (exact ranking). Otherwise:
+- **Search** (`kcd2dice/optimize.py`): dice with identical odds (e.g. Ordinary, Hugo's and the tooth dice) are treated as one type, and results list the interchangeable ones. If your dice allow at most 8,000 different sets, every one is solved (exact ranking). Otherwise:
   - each die type is screened,
   - every set built from the most promising types is solved,
   - a local search tries one-die swaps across your whole inventory (labelled "best found").
@@ -57,9 +57,10 @@ Pick the badge you'll play with (one per game, as in the game). Each result row 
   - Emperor: three 1s ×3. Tyche: three 6s ×2.
   - The formation points aren't in any data or text file. They come from the compiled defaults of the game settings `wh_pl_DicePlumbFormationsScore` (200), `wh_pl_DiceSilverFormationsScore` (400) and `wh_pl_DiceGoldFormationsScore` (500) in `WHGame.dll`. No config file in the game overrides them.
 - **Limited-use (estimate):** Resurrection, Doppelganger, Warlord, Fortune, Wedding, Swap-out, Transmutation and Balatro's.
-  - The turn is solved exactly with one use available and without it. The difference is what one use is worth in an average turn.
-  - The game estimate multiplies that by the number of uses, at most one per expected turn (target ÷ average per turn).
-  - The search runs without the badge, then the best 20 sets (or more, if you show more) are solved with it and re-ranked.
+  - The turn is solved exactly with one use available and without it. The difference is what *having a use available* is worth in a turn. The same solution gives the chance that the turn actually spends the use.
+  - The game estimate multiplies that by the expected number of turns that still have a use, out of target ÷ average per turn. An unspent use carries over, so a rarely spent badge like Resurrection covers many turns.
+  - It is an estimate, not exact: the game length is approximated, and within a turn a use is spent whenever that helps the turn, without weighing saving it for a later one.
+  - Search: with at most 240 sets, every set is solved with the badge (exact). Otherwise the search runs without the badge, then the best sets (plus, for Balatro's badge, the best sets with a joker die) and two rounds of one-die swaps are solved with it. That result is labelled "best found".
 - **Headstart (exact amount):** you start with 5% (tin), 10% (silver) or 20% (gold) of the target. In a 4,000 game that's 200, 400 or 800.
   - These values come from `WHGame.dll`. A per-subtype badge value table (built at `0x2E88590` in 1.5.6) stores {0.05, 0.1, 0.2} under subtype 0 (Headstart).
   - At the start of the game the code adds `(int)(target × fraction)` to your score.
@@ -78,6 +79,10 @@ Pick the badge you'll play with (one per game, as in the game). Each result row 
   - Rerolls happen once after a throw, then you keep from the new throw. Gold Swap-out rerolls two dice that show the same value.
   - Balatro's badge only works on dice with a joker face, as its item text says.
 - **Checks:** `tests/test_badges.py` compares every limited-use action with an independent multiset reference solver, exactly.
+
+## Security
+
+The app is meant to run locally. API writes from other websites are refused (the `Origin` header must match), save uploads must be `application/octet-stream`, save decompression never inflates past the size the file declares, and at most 3 searches can be queued at once.
 
 ## Known limits
 

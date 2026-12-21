@@ -53,11 +53,14 @@ def decompress(raw: bytes) -> Tuple[str, bytes]:
         comp, uncomp = struct.unpack_from("<II", raw, pos)
         if pos + 8 + comp > end or len(out) + uncomp > MAX_PAYLOAD:
             raise SaveError("The save file is damaged (bad chunk size).")
+        # Never inflate more than the declared size (+1 to detect a lie): a tiny
+        # compressed chunk can otherwise expand to gigabytes.
         try:
-            chunk = zlib.decompress(raw[pos + 8:pos + 8 + comp], bufsize=max(uncomp, 1))
+            d = zlib.decompressobj()
+            chunk = d.decompress(raw[pos + 8:pos + 8 + comp], uncomp + 1)
         except zlib.error as e:
             raise SaveError(f"The save file is damaged ({e}).")
-        if len(chunk) != uncomp:
+        if len(chunk) != uncomp or d.unconsumed_tail or not d.eof:
             raise SaveError("The save file is damaged (chunk size mismatch).")
         out += chunk
         pos += 8 + comp
@@ -108,7 +111,7 @@ def items_in(payload: bytes, start: int, stop: int, by_guid: Dict[bytes, str]) -
     for guid, item_id in by_guid.items():
         p = payload.find(guid, start, stop)
         while p != -1:
-            if payload[p + 16] <= 3 and payload[p + 17:p + 22] == RECORD_MARK:
+            if p + 22 <= stop and payload[p + 16] <= 3 and payload[p + 17:p + 22] == RECORD_MARK:
                 counts[item_id] = counts.get(item_id, 0) + 1
             p = payload.find(guid, p + 16, stop)
     return counts

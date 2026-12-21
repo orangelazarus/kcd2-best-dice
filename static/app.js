@@ -25,6 +25,16 @@ const el = (tag, cls, text) => {
   return e;
 };
 const pct = (x, digits = 1) => `${(x * 100).toFixed(digits)}%`;
+
+// Parse a response as JSON; turn any error body (JSON or not) into a readable Error.
+async function api(r, fallback) {
+  let body = null;
+  try { body = await r.json(); } catch (_) { /* not JSON */ }
+  if (r.ok && body) return body;
+  let msg = body && body.detail;
+  if (Array.isArray(msg)) msg = msg.map((d) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ");
+  throw new Error(msg || `${fallback} (HTTP ${r.status})`);
+}
 const pts = (x) => Math.round(x).toLocaleString();
 
 // ------------------------------------------------------------ persistence
@@ -137,6 +147,7 @@ function renderResults(res) {
       ? ` · all ${res.total_sets.toLocaleString()} possible sets solved in ${res.seconds}s`
       : ` · ${res.evaluated.toLocaleString()} of ${res.total_sets.toLocaleString()} possible sets solved in ${res.seconds}s (screen → full search of the best dice → one-die swaps)`));
 
+  if (res.target !== state.target) { state.target = res.target; $("#target").value = res.target; save(); }
   const badge = res.badge;
   if (badge) {
     const line = el("p", "badge-line");
@@ -149,8 +160,9 @@ function renderResults(res) {
         ? `Ranked by the chance to make the remaining ${pts(h.remaining)} points in one turn.`
         : "Exact amount from the game's code. It doesn't change which dice are best for the average; the last column adds it over a game."));
     } else if (badge.type === "charge") {
-      line.append(document.createTextNode(
-        `Searched without the badge, then the best ${Math.max(res.reranked, res.results.length)} sets were solved with it and re-ranked.`));
+      line.append(document.createTextNode(res.exact
+        ? "Every possible set was solved with the badge."
+        : "Searched without the badge, then the most promising sets and their one-die swaps were solved with it, so this is the best found, not guaranteed."));
     } else {
       line.append(document.createTextNode("This badge isn't modelled, so results are without it."));
     }
@@ -178,7 +190,7 @@ function renderResults(res) {
     head.children[5].title = reach
       ? (hs ? "Chance of making the rest of the target in one turn, after the head start"
               : "Chance of reaching the target in one turn with one use of the badge available")
-      : "Average per turn over a game, with the badge's uses spread over the turns needed to reach the target";
+      : "Estimated average per turn over a game with the badge (see How it works)";
   }
   const thead = el("thead"); thead.append(head);
   const tbody = el("tbody");
@@ -192,6 +204,10 @@ function renderResults(res) {
     for (const d of r.dice) {
       const c = el("span", "chip");
       c.append(el("b", "", `${d.count}×`), document.createTextNode(` ${d.name}`));
+      if (d.same_odds) {
+        c.title = `Same odds, interchangeable: ${d.same_odds.join(", ")}`;
+        c.append(el("span", "alt", ` (or ${d.same_odds.length === 1 ? d.same_odds[0] : `${d.same_odds.length} others`})`));
+      }
       chips.append(c);
     }
     setTd.append(chips);
@@ -246,12 +262,10 @@ function badgeSummary(b, res) {
     text = `${badge.name}: with one use available, the chance to reach ${pts(res.target)} in a turn goes ` +
       `${pct(b.without)} → ${pct(b.with)}.`;
   } else {
-    const turns = b.turns;
-    const used = Math.min(b.uses, turns);
-    text = `${badge.name}: one use is worth +${pts(b.per_use)} points in an average turn. ` +
-      `A game to ${pts(res.target)} takes ≈${turns.toFixed(1)} turns, so ${b.uses} use${b.uses > 1 ? "s" : ""}` +
-      (used < b.uses ? ` (≈${used.toFixed(1)} usable)` : "") +
-      ` add${b.uses > 1 ? "" : "s"} ≈${pts(b.game_gain)} points per game: ≈${pts(b.effective_avg)} per turn.`;
+    text = `${badge.name}: having a use available is worth +${pts(b.per_use)} points in a turn, and the turn ` +
+      `spends it ${pct(b.spend_chance, 0)} of the time (an unspent use carries over). A game to ${pts(res.target)} ` +
+      `takes ≈${b.turns.toFixed(1)} turns, ≈${b.turns_with_use.toFixed(1)} of them with a use available ` +
+      `(${b.uses} use${b.uses > 1 ? "s" : ""}): ≈+${pts(b.game_gain)} per game, ≈${pts(b.effective_avg)} per turn.`;
   }
   p.textContent = text;
   return p;
@@ -282,8 +296,7 @@ function compareBox(r, res) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dice, goal: res.goal, target: res.target, badges: candidateBadges().map((b) => b.id) }),
       });
-      const body = await resp.json();
-      if (!resp.ok) throw new Error(body.detail || "Request failed");
+      const body = await api(resp, "Request failed");
       const out = await pollJob(body.job_id, (f, msg) => { status.textContent = `${msg} (${Math.round(f * 100)}%)`; });
       wrap.replaceChildren(badgeTable(out, res));
     } catch (e) {
@@ -319,7 +332,8 @@ function badgeTable(out, res) {
       tr.append(el("td", "num", `${pct(row.without)} → ${pct(row.with)}`));
     } else {
       const per = row.type === "passive" ? `+${pts(row.gain_per_turn)} every turn`
-        : row.type === "headstart" ? `+${pts(row.points)} at the start` : `+${pts(row.per_use)} × ${row.uses}`;
+        : row.type === "headstart" ? `+${pts(row.points)} at the start`
+        : `+${pts(row.per_use)} a turn × ≈${row.turns_with_use.toFixed(1)}`;
       tr.append(el("td", "num", per), el("td", "num", `${pts(row.effective_avg)}`));
     }
     tb.append(tr);
@@ -327,7 +341,7 @@ function badgeTable(out, res) {
   t.append(thead, tb);
   const note = el("p", "badge-note", reach
     ? "Limited-use badges: chance with one use available this turn. Always-on badges apply to every turn. Headstart: chance to make the rest of the target in one turn."
-    : `Without a badge this set averages ${pts(out.set.avg_points)} per turn. Limited-use badges are estimates: their uses spread over the turns needed to reach ${pts(res.target)}.`);
+    : `Without a badge this set averages ${pts(out.set.avg_points)} per turn. Limited-use badges are estimates: the value of having a use available in a turn, times the expected number of turns (out of those needed to reach ${pts(res.target)}) that still have a use.`);
   const frag = document.createDocumentFragment();
   frag.append(t, note);
   return frag;
@@ -364,8 +378,7 @@ async function run() {
       body: JSON.stringify({ inventory, goal: state.goal, target: state.target, top_n: state.topN,
         badge: state.badge || null }),
     });
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.detail || "Request failed");
+    const body = await api(r, "Request failed");
     renderResults(await pollJob(body.job_id, setProgress));
   } catch (e) {
     showError(e.message);
@@ -378,8 +391,7 @@ async function run() {
 async function pollJob(jobId, onProgress) {
   for (;;) {
     const r = await fetch(`/api/jobs/${jobId}`);
-    const job = await r.json();
-    if (!r.ok) throw new Error(job.detail || "Lost the job");
+    const job = await api(r, "Lost the job");
     onProgress(job.progress, job.message);
     if (job.status === "done") return job.result;
     if (job.status === "error") throw new Error(job.error);
@@ -495,8 +507,7 @@ async function importSave(file) {
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
     });
-    const body = await r.json();
-    if (!r.ok) throw new Error(body.detail || "Import failed");
+    const body = await api(r, "Import failed");
 
     for (const it of Object.values(state.inv)) it.on = false;
     for (const d of body.dice) {

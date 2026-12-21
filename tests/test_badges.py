@@ -16,7 +16,7 @@ import pytest
 from kcd2dice.badges import (BADGE_LIST, BADGES, charge_values, game_estimate, headstart_points,
                               remaining_target)
 from kcd2dice.dice import DICE
-from kcd2dice.optimize import badge_effects, optimize
+from kcd2dice.optimize import badge_effects, enumerate_sets, optimize
 from kcd2dice.scoring import BASE_RULES, Rules, score_keep
 from kcd2dice.solver import evaluate
 
@@ -232,7 +232,7 @@ CASES = [
 @pytest.mark.parametrize("die_id", ["ordinary", "devils_head"])
 @pytest.mark.parametrize("goal,target", [("avg", 300), ("reach", 400)])
 def test_charge_matches_reference(badge_id, action, pi, pf, die_id, goal, target):
-    got = charge_values([([die_id] * 6, BADGES[badge_id])], goal, target)[0]
+    got = charge_values([([die_id] * 6, BADGES[badge_id])], goal, target)[0][:2]
     want = _ref_solve(die_id, target, goal, action, pi, pf)
     assert got == pytest.approx(want, rel=1e-9, abs=1e-12)
 
@@ -241,7 +241,7 @@ def test_charge_baseline_equals_solver():
     lo = ["odd", "odd", "pie", "devils_head", "weighted", "ordinary"]
     for goal, target in (("avg", 4000), ("reach", 1500)):
         base = evaluate([lo], goal, target)[0]["goal_value"]
-        v0, v1 = charge_values([(lo, BADGES["resurrection-tin"])], goal, target)[0]
+        v0, v1, _ = charge_values([(lo, BADGES["resurrection-tin"])], goal, target)[0]
         assert v0 == pytest.approx(base, rel=1e-9)
         assert v1 >= v0
 
@@ -250,16 +250,24 @@ def test_known_values():
     bust = 1440 / 46656  # six ordinary dice score nothing
     lo = ["ordinary"] * 6
     # reach 50: one resurrection means busting twice in a row
-    v0, v1 = charge_values([(lo, BADGES["resurrection-tin"])], "reach", 50)[0]
+    v0, v1, q = charge_values([(lo, BADGES["resurrection-tin"])], "reach", 50)[0]
     assert v0 == pytest.approx(1 - bust) and v1 == pytest.approx(1 - bust ** 2)
+    assert q == pytest.approx(bust)  # spent only when the first throw busts
     # reach 100: doubling (Doppelganger or gold Warlord) makes any first score enough
     for b in ("doppelganger-silver", "warlord-gold"):
         assert charge_values([(lo, BADGES[b])], "reach", 100)[0][1] == pytest.approx(1 - bust)
     # reach 50: setting a die to 1 always scores
     assert charge_values([(lo, BADGES["transmutation-gold"])], "reach", 50)[0][1] == pytest.approx(1.0)
     # Balatro needs a joker die
-    v0, v1 = charge_values([(lo, BADGES["balatro-gold"])], "avg", 4000)[0]
-    assert v1 == pytest.approx(v0)
+    v0, v1, q = charge_values([(lo, BADGES["balatro-gold"])], "avg", 4000)[0]
+    assert v1 == pytest.approx(v0) and q == 0.0
+    # Doppelganger at reach 100: spent only when the first throw scores exactly 50
+    # (a single 5); otherwise 100 is reached anyway and the use is kept
+    from itertools import product as _p
+    only_50 = sum(1 for o in _p(range(1, 7), repeat=6)
+                  if max((score_keep(tuple(sorted(o[i] for i in range(6) if m >> i & 1))) or 0)
+                         for m in range(1, 64)) == 50) / 6 ** 6
+    assert charge_values([(lo, BADGES["doppelganger-silver"])], "reach", 100)[0][2] == pytest.approx(only_50)
 
 
 def test_more_rerolls_never_hurt():
@@ -270,10 +278,13 @@ def test_more_rerolls_never_hurt():
 
 
 def test_game_estimate():
-    est = game_estimate(1000.0, 500.0, 2, 4000)
+    est = game_estimate(1000.0, 500.0, 2, 4000)  # always spent: one use per turn
     assert est["turns"] == 4 and est["game_gain"] == 1000 and est["effective_avg"] == 1250
-    # at most one use per expected turn
-    assert game_estimate(4000.0, 500.0, 3, 4000)["game_gain"] == 500
+    assert game_estimate(4000.0, 500.0, 3, 4000)["game_gain"] == 500  # one turn only
+    # spent half the time: 2 uses over 4 turns cover 1 + 1 + 0.75 + 0.5 turns
+    assert game_estimate(1000.0, 100.0, 2, 4000, q=0.5)["turns_with_use"] == pytest.approx(3.25)
+    # rarely spent (Resurrection-like): one use lasts most of the game
+    assert game_estimate(400.0, 10.0, 1, 4000, q=0.1)["turns_with_use"] == pytest.approx(sum(0.9 ** k for k in range(10)))
 
 
 # ---------------------------------------------------------------- search integration
@@ -315,3 +326,135 @@ def test_headstart_reach_uses_remaining_target():
     avg = optimize(inv, "avg", 2000, 3, badge_id="headstart-tin")
     plain = optimize(inv, "avg", 2000, 3)
     assert [x["dice"] for x in avg["results"]] == [x["dice"] for x in plain["results"]]
+
+
+# ---------------------------------------------------------------- mixed dice reference
+def _ref_mixed(lo, target, goal, kind, k=0, face=0):
+    """Per-slot reference for a set of different dice (numpy over every ordered throw).
+    kind: 'reroll' (up to k dice), 'to_joker' (only dice with a joker face) or 'set_face'."""
+    lo = sorted(lo)
+    T = target // 50
+    reach = goal == "reach"
+    top = 1.0 if reach else float(T)
+    fl = [[(f + 1, p) for f, p in enumerate(DICE[d].probs) if p > 0] for d in lo]
+    jok = [DICE[d].joker > 0 for d in lo]
+    V = {0: {}, 1: {}}
+
+    def val(ph, t, m):
+        return top if t >= T else V[ph][(t, m)]
+
+    @lru_cache(maxsize=None)
+    def sc(kept):
+        return score_keep(kept) or 0
+
+    def bestkeep(faces, slots, m, t, ph):
+        best = -1.0
+        for sub in range(1, 1 << len(slots)):
+            s = sc(tuple(sorted(faces[i] for i in range(len(slots)) if sub >> i & 1)))
+            if s:
+                keep = sum(1 << slots[i] for i in range(len(slots)) if sub >> i & 1)
+                best = max(best, val(ph, t + s // 50, (m & ~keep) or 63))
+        return best
+
+    for ph in (0, 1):
+        for t in range(T - 1, -1, -1):
+            for m in range(1, 64):
+                slots = [s for s in range(6) if m >> s & 1]
+                shape = [len(fl[s]) for s in slots]
+                prob = np.ones(shape)
+                for ax, s in enumerate(slots):
+                    sh = [1] * len(slots)
+                    sh[ax] = -1
+                    prob = prob * np.array([p for _, p in fl[s]]).reshape(sh)
+                outs = list(product(*[range(n) for n in shape]))
+                faces_of = lambda o: [fl[slots[i]][o[i]][0] for i in range(len(slots))]  # noqa: E731
+                opt = None
+                if ph == 1 and kind == "reroll":
+                    B = np.zeros(shape)
+                    for o in outs:
+                        B[o] = max(bestkeep(faces_of(o), slots, m, t, 0), 0.0)
+                    opt = np.full(shape, -1.0)
+                    for r in range(1, k + 1):
+                        for S in combinations_with_replacement(range(len(slots)), r):
+                            if len(set(S)) != r:
+                                continue
+                            A = B
+                            for ax in S:
+                                sh = [1] * len(slots)
+                                sh[ax] = -1
+                                A = (A * np.array([p for _, p in fl[slots[ax]]]).reshape(sh)).sum(axis=ax, keepdims=True)
+                            opt = np.maximum(opt, np.broadcast_to(A, shape))
+                cont = 0.0
+                for o in outs:
+                    f = faces_of(o)
+                    b = bestkeep(f, slots, m, t, ph)
+                    if ph == 1:
+                        if kind == "reroll":
+                            b = max(b, opt[o])
+                        else:
+                            for i in range(len(slots)):
+                                if kind == "to_joker" and (not jok[slots[i]] or f[i] == 7):
+                                    continue
+                                if kind == "set_face" and f[i] == face:
+                                    continue
+                                f2 = list(f)
+                                f2[i] = 7 if kind == "to_joker" else face
+                                b = max(b, bestkeep(f2, slots, m, t, 0))
+                    if b > 0:
+                        cont += prob[o] * b
+                bank = 0.0 if reach else float(t)
+                V[ph][(t, m)] = bank if (t > 0 and bank >= cont) else cont
+    scale = 1.0 if reach else 50.0
+    return V[0][(0, 63)] * scale, V[1][(0, 63)] * scale
+
+
+MIXED = ["pie", "pie", "favourable", "favourable", "balatro", "devils_head"]
+
+
+@pytest.mark.parametrize("badge_id,kind,k,face,goal,target", [
+    ("fortune-silver", "reroll", 2, 0, "avg", 100),
+    ("balatro-tin", "to_joker", 0, 0, "reach", 150),
+    ("transmutation-tin", "set_face", 0, 3, "avg", 100),
+])
+def test_charge_matches_reference_mixed_dice(badge_id, kind, k, face, goal, target):
+    """Different dice per slot: per-die face counts, strides and the joker gate."""
+    lo = MIXED if kind != "to_joker" else ["pie", "favourable", "balatro", "devils_head", "odd", "pie"]
+    got = charge_values([(lo, BADGES[badge_id])], goal, target)[0][:2]
+    assert got == pytest.approx(_ref_mixed(lo, target, goal, kind, k, face), rel=1e-9, abs=1e-12)
+
+
+def test_identical_dice_are_merged():
+    # ordinary, hugo and molar have the same odds: one class, no duplicate results
+    inv = {"ordinary": 2, "hugo": 2, "molar": 2, "odd": 1}
+    res = optimize(inv, "avg", 2000, 10)
+    sigs = []
+    for r in res["results"]:
+        counts = {}
+        for d in r["dice"]:
+            assert d["count"] <= inv[d["id"]]
+            key = "plain" if d["id"] != "odd" else "odd"
+            counts[key] = counts.get(key, 0) + d["count"]
+        assert sum(counts.values()) == 6
+        sigs.append(tuple(sorted(counts.items())))
+    assert len(sigs) == len(set(sigs)) == 2  # 6 plain, or 5 plain + odd
+    assert any("same_odds" in d for r in res["results"] for d in r["dice"])
+
+
+def test_charge_badge_exact_on_small_inventories():
+    inv = {"ordinary": 3, "devils_head": 3, "odd": 3}
+    res = optimize(inv, "reach", 1000, 5, badge_id="balatro-tin")
+    assert res["exact"] and res["total_sets"] <= 240
+    sets = enumerate_sets(inv)
+    vals = charge_values([(lo, BADGES["balatro-tin"]) for lo in sets], "reach", 1000)
+    assert res["results"][0]["badge"]["with"] == pytest.approx(max(v[1] for v in vals), rel=1e-6)
+
+
+def test_charge_badge_finds_joker_sets_outside_plain_top():
+    # Balatro's badge needs joker dice, which rank low without it
+    inv = {"weighted": 2, "favourable": 2, "aranka": 2, "odd": 2, "painted": 2,
+           "sad_greaser": 2, "tengri": 2, "devils_head": 2, "balatro": 2}
+    res = optimize(inv, "reach", 2000, 3, badge_id="balatro-tin")
+    assert not res["exact"]
+    best = res["results"][0]
+    assert any(DICE[d["id"]].joker for d in best["dice"])
+    assert best["badge"]["with"] == pytest.approx(0.9591, abs=5e-5)  # true best, from solving all 889 sets

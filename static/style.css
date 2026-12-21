@@ -181,3 +181,4 @@ table.res th:nth-child(n+3) { white-space: normal; min-width: 4.2rem; }
 .badge-cmp tr.unmodelled td { opacity: .6; }
 .badge-cmp .tier { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; }
 button.small { font-size: 12.5px; padding: 4px 10px; margin-top: 8px; }
+.chip .alt { color: var(--muted); font-size: 0.85em; }
