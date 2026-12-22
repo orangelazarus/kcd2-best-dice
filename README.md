@@ -88,6 +88,8 @@ To host it publicly, set `KCD2_POSTS_PER_MINUTE` (for example 30) to cap API POS
 
 Solved sets are cached in memory and in SQLite (`kcd2dice/diskcache.py`), so results survive restarts and repeat searches are near-instant. The file is `.cache/results.sqlite` unless `KCD2_CACHE_DB` names another path (`off` disables it). It holds up to `KCD2_CACHE_MAX_ROWS` results (default 1,000,000, about 150 MB) and drops the least recently used past that. It is cleared automatically when the dice data, badge data or scoring code changes.
 
+On a shared server, set `KCD2_NICE` (1-19, for example 10) to run searches at low CPU priority, so other services on the machine are served first and searches still use idle CPU at full speed.
+
 ## Known limits
 
 - Dice have no properties beyond their face weights. The item tables, quest scripts and UI text in the 1.5.6 game files show nothing else. Descriptions like the Lu/Ci/Fer "sisters", St. Stephen's "blessing", the tooth dice and Painter's dice (quest items) are flavour text.
