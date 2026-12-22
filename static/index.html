@@ -62,8 +62,13 @@
           <input type="number" id="target" min="100" max="20000" step="50" value="4000">
         </div>
         <div class="badge-pick">
-          <label for="badge">Badge you'll play with</label>
-          <select id="badge"><option value="">No badge</option></select>
+          <label for="badge-btn" id="badge-label">Badge you'll play with</label>
+          <select id="badge" hidden><option value="">No badge</option></select>
+          <div class="dd" id="badge-dd">
+            <button type="button" class="dd-btn" id="badge-btn" aria-haspopup="listbox" aria-expanded="false"
+                    aria-labelledby="badge-label badge-btn"><span class="dd-value">No badge</span><span class="dd-caret" aria-hidden="true">▾</span></button>
+            <ul class="dd-list" id="badge-list" role="listbox" aria-labelledby="badge-label" tabindex="-1" hidden></ul>
+          </div>
           <p class="badge-note" id="badge-note"></p>
         </div>
         <div class="row">
