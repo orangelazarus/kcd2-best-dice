@@ -392,6 +392,7 @@ async function run() {
 
   const btn = $("#btn-run");
   btn.disabled = true;
+  $("#results-panel").hidden = false;  // hidden until the first search
   setProgress(0, "Starting…");
   try {
     const r = await fetch("api/optimize", {
@@ -404,6 +405,7 @@ async function run() {
     renderResults(await pollJob(body.job_id, setProgress));
   } catch (e) {
     showError(e.message);
+    if (!$("#results").childElementCount) $("#results-panel").hidden = true;  // nothing to show yet
   } finally {
     btn.disabled = false;
     $("#progress").hidden = true;
