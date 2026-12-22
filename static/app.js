@@ -452,6 +452,135 @@ function renderBadgePicker() {
   if (!state.badgeById[state.badge] || state.badgeById[state.badge].type === "none") state.badge = "";
   sel.value = state.badge;
   badgeNote();
+  renderBadgeList();
+}
+
+// ------------------------------------------------------------ badge dropdown
+// The hidden <select id="badge"> holds the value; this list mirrors it, adding a
+// Tin / Silver / Gold level inside each section, which a native select can't nest.
+const TIERS = ["tin", "silver", "gold"];
+const dd = { open: false, active: -1 };
+
+function renderBadgeList() {
+  const sel = $("#badge");
+  const list = $("#badge-list");
+  list.textContent = "";
+  let n = 0;
+  const option = (o, cls) => {
+    const li = el("li", "dd-opt " + cls, o.text);
+    li.id = `badge-opt-${n++}`;
+    li.setAttribute("role", "option");
+    li.dataset.value = o.value;
+    li.setAttribute("aria-selected", String(o.value === sel.value));
+    if (o.disabled) li.setAttribute("aria-disabled", "true");
+    return li;
+  };
+  for (const child of sel.children) {
+    if (child.tagName === "OPTION") { list.append(option(child, "top")); continue; }
+    const group = el("li", "dd-group");
+    group.setAttribute("role", "group");
+    const head = el("div", "dd-section", child.label);
+    head.id = `badge-sec-${n++}`;
+    group.setAttribute("aria-labelledby", head.id);
+    const ul = el("ul");
+    ul.setAttribute("role", "presentation");
+    for (const tier of TIERS) {
+      const opts = [...child.children].filter((o) => state.badgeById[o.value]?.tier === tier);
+      if (!opts.length) continue;
+      const th = el("li", `dd-tier tier-${tier}`, tier[0].toUpperCase() + tier.slice(1));
+      th.setAttribute("role", "presentation");
+      ul.append(th, ...opts.map((o) => option(o, "nested")));
+    }
+    group.append(head, ul);
+    list.append(group);
+  }
+  const current = sel.options[sel.selectedIndex];
+  $("#badge-btn .dd-value").textContent = current ? current.text : "No badge";
+}
+
+const ddItems = () => [...$("#badge-list").querySelectorAll('.dd-opt:not([aria-disabled="true"])')];
+
+function ddSetActive(i) {
+  const items = ddItems();
+  if (!items.length) return;
+  dd.active = Math.max(0, Math.min(items.length - 1, i));
+  items.forEach((li, k) => li.classList.toggle("active", k === dd.active));
+  const li = items[dd.active];
+  $("#badge-list").setAttribute("aria-activedescendant", li.id);
+  li.scrollIntoView({ block: "nearest" });
+}
+
+function ddOpen() {
+  const btn = $("#badge-btn"), list = $("#badge-list");
+  list.hidden = false;
+  // Fixed position: the side panel scrolls, and would clip an absolutely placed list.
+  const r = btn.getBoundingClientRect();
+  const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+  const up = below < 220 && above > below;
+  list.style.left = `${r.left}px`;
+  list.style.width = `${r.width}px`;
+  list.style.maxHeight = `${Math.min(420, up ? above : below)}px`;
+  list.style.top = up ? "" : `${r.bottom + 4}px`;
+  list.style.bottom = up ? `${window.innerHeight - r.top + 4}px` : "";
+  btn.setAttribute("aria-expanded", "true");
+  dd.open = true;
+  const items = ddItems();
+  ddSetActive(Math.max(0, items.findIndex((li) => li.dataset.value === $("#badge").value)));
+  list.focus();
+}
+
+function ddClose(refocus) {
+  if (!dd.open) return;
+  dd.open = false;
+  $("#badge-list").hidden = true;
+  $("#badge-btn").setAttribute("aria-expanded", "false");
+  if (refocus) $("#badge-btn").focus();
+}
+
+function ddChoose(li) {
+  if (!li || li.getAttribute("aria-disabled") === "true") return;
+  const sel = $("#badge");
+  if (sel.value !== li.dataset.value) {
+    sel.value = li.dataset.value;
+    sel.dispatchEvent(new Event("change"));
+  }
+  renderBadgeList();
+  ddClose(true);
+}
+
+function initBadgeDropdown() {
+  const btn = $("#badge-btn"), list = $("#badge-list");
+  btn.addEventListener("click", () => (dd.open ? ddClose(true) : ddOpen()));
+  btn.addEventListener("keydown", (e) => {
+    if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); ddOpen(); }
+  });
+  list.addEventListener("keydown", (e) => {
+    const items = ddItems();
+    const keys = {
+      ArrowDown: () => ddSetActive(dd.active + 1), ArrowUp: () => ddSetActive(dd.active - 1),
+      Home: () => ddSetActive(0), End: () => ddSetActive(items.length - 1),
+      PageDown: () => ddSetActive(dd.active + 8), PageUp: () => ddSetActive(dd.active - 8),
+      Enter: () => ddChoose(items[dd.active]), " ": () => ddChoose(items[dd.active]),
+      Escape: () => ddClose(true),
+    };
+    if (keys[e.key]) { e.preventDefault(); keys[e.key](); return; }
+    if (e.key === "Tab") { ddClose(false); return; }
+    if (e.key.length === 1 && /\S/.test(e.key)) {  // jump to the next badge starting with that letter
+      const k = e.key.toLowerCase();
+      const order = items.map((_, j) => (dd.active + 1 + j) % items.length);
+      const hit = order.find((j) => items[j].textContent.trim().toLowerCase().startsWith(k));
+      if (hit !== undefined) ddSetActive(hit);
+    }
+  });
+  list.addEventListener("mousemove", (e) => {
+    const li = e.target.closest(".dd-opt");
+    const i = ddItems().indexOf(li);
+    if (i >= 0 && i !== dd.active) ddSetActive(i);
+  });
+  list.addEventListener("click", (e) => ddChoose(e.target.closest(".dd-opt")));
+  document.addEventListener("pointerdown", (e) => { if (dd.open && !$("#badge-dd").contains(e.target)) ddClose(false); });
+  window.addEventListener("resize", () => ddClose(false));
+  document.addEventListener("scroll", (e) => { if (dd.open && e.target !== list) ddClose(false); }, true);
 }
 
 function badgeNote() {
@@ -494,6 +623,7 @@ async function init() {
   $("#target").value = state.target;
   $("#target").addEventListener("change", () => { state.target = parseInt($("#target").value, 10) || 4000; save(); });
   renderBadgePicker();
+  initBadgeDropdown();
   $("#badge").addEventListener("change", () => { state.badge = $("#badge").value; badgeNote(); save(); });
   $("#top-n").value = String(state.topN);
   $("#top-n").addEventListener("change", () => { state.topN = parseInt($("#top-n").value, 10); save(); });
