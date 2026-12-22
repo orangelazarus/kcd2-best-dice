@@ -49,6 +49,8 @@ header.top {
 }
 .toolbar-buttons { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .toggle { display: flex; align-items: center; gap: 0.35rem; color: var(--muted); font-size: 0.9rem; cursor: pointer; }
+.toggle:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
+.toggle:has(input:disabled) input { cursor: not-allowed; }
 .inv-summary { margin: 0.2rem 0 0.8rem; color: var(--muted); font-size: 0.88rem; }
 
 button.ghost {
