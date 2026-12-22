@@ -15,7 +15,7 @@ const state = {
   badgeById: {},
   badge: "",         // badge id to play with ("" = none)
   ownedBadges: null, // {id: count} from the last save import, or null
-  onlyOwned: false,  // "Show owned only"
+  ownedDice: null,   // {id: count} from the last save import, or null (not known)
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -48,13 +48,19 @@ function load() {
     if (saved.topN) state.topN = saved.topN;
     if (typeof saved.badge === "string") state.badge = saved.badge;
     if (saved.ownedBadges) state.ownedBadges = saved.ownedBadges;
-    if (typeof saved.onlyOwned === "boolean") state.onlyOwned = saved.onlyOwned;
+    if (saved.ownedDice) state.ownedDice = saved.ownedDice;
+    else if (saved.ownedBadges && saved.inv) {
+      // Imported before owned dice were stored: the import ticked exactly the dice
+      // Henry carries, so the ticked dice are the best record of what's owned.
+      state.ownedDice = {};
+      for (const [id, it] of Object.entries(saved.inv)) if (it.on) state.ownedDice[id] = it.qty;
+    }
   } catch (_) { /* ignore corrupt storage */ }
 }
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify({
     inv: state.inv, goal: state.goal, target: state.target, topN: state.topN,
-    badge: state.badge, ownedBadges: state.ownedBadges, onlyOwned: state.onlyOwned,
+    badge: state.badge, ownedBadges: state.ownedBadges, ownedDice: state.ownedDice,
   }));
 }
 
@@ -110,6 +116,17 @@ function renderGrid() {
   sync();
 }
 
+// "Show owned only" works once the owned dice are known (a save import, now or
+// remembered from before). Then it's on by default; until then it's disabled.
+function ownedToggle(turnOn) {
+  const box = $("#only-owned");
+  const known = state.ownedDice !== null;
+  box.disabled = !known;
+  box.closest("label").title = known ? "" : "Import a save to see which dice you own.";
+  if (!known) box.checked = false;
+  else if (turnOn) box.checked = true;
+}
+
 function setQty(id, q) {
   if (!Number.isFinite(q)) q = MAX_QTY;
   state.inv[id].qty = Math.min(MAX_QTY, Math.max(1, q));
@@ -118,8 +135,8 @@ function setQty(id, q) {
 
 function sync() {
   const search = $("#search").value.trim().toLowerCase();
-  const onlyOwned = $("#only-owned").checked;
-  state.onlyOwned = onlyOwned;
+  const known = state.ownedDice !== null;
+  const onlyOwned = known && $("#only-owned").checked;
   let types = 0, total = 0;
   for (const card of document.querySelectorAll(".die-card")) {
     const id = card.dataset.id;
@@ -129,7 +146,9 @@ function sync() {
     card.querySelector(".die-check input").checked = it.on;
     card.querySelector(".qty input").value = it.qty;
     const name = state.byId[id].name.toLowerCase();
-    card.hidden = (search && !name.includes(search)) || (onlyOwned && !it.on);
+    const owned = known && !!state.ownedDice[id];
+    card.style.order = known && !owned ? "1" : "0";  // owned dice first
+    card.hidden = (search && !name.includes(search)) || (onlyOwned && !owned);
     if (it.on) { types += 1; total += it.qty; }
   }
   $("#inv-summary").textContent =
@@ -477,7 +496,7 @@ async function init() {
   $("#top-n").value = String(state.topN);
   $("#top-n").addEventListener("change", () => { state.topN = parseInt($("#top-n").value, 10); save(); });
 
-  $("#only-owned").checked = state.onlyOwned;
+  ownedToggle(true);
   $("#search").addEventListener("input", sync);
   $("#only-owned").addEventListener("change", sync);
   $("#btn-all").addEventListener("click", () => { Object.values(state.inv).forEach((it) => { it.on = true; }); sync(); });
@@ -524,7 +543,9 @@ async function importSave(file) {
       state.inv[d.id].on = true;
       state.inv[d.id].qty = Math.min(MAX_QTY, d.count);
     }
-    $("#only-owned").checked = true;
+    state.ownedDice = {};
+    for (const d of body.dice) if (state.inv[d.id]) state.ownedDice[d.id] = d.count;
+    ownedToggle(true);
     sync();
     state.ownedBadges = {};
     for (const b of body.badges || []) state.ownedBadges[b.id] = b.count;
