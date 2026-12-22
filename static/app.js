@@ -15,6 +15,7 @@ const state = {
   badgeById: {},
   badge: "",         // badge id to play with ("" = none)
   ownedBadges: null, // {id: count} from the last save import, or null
+  onlyOwned: false,  // "Show owned only"
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -47,12 +48,13 @@ function load() {
     if (saved.topN) state.topN = saved.topN;
     if (typeof saved.badge === "string") state.badge = saved.badge;
     if (saved.ownedBadges) state.ownedBadges = saved.ownedBadges;
+    if (typeof saved.onlyOwned === "boolean") state.onlyOwned = saved.onlyOwned;
   } catch (_) { /* ignore corrupt storage */ }
 }
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify({
     inv: state.inv, goal: state.goal, target: state.target, topN: state.topN,
-    badge: state.badge, ownedBadges: state.ownedBadges,
+    badge: state.badge, ownedBadges: state.ownedBadges, onlyOwned: state.onlyOwned,
   }));
 }
 
@@ -117,6 +119,7 @@ function setQty(id, q) {
 function sync() {
   const search = $("#search").value.trim().toLowerCase();
   const onlyOwned = $("#only-owned").checked;
+  state.onlyOwned = onlyOwned;
   let types = 0, total = 0;
   for (const card of document.querySelectorAll(".die-card")) {
     const id = card.dataset.id;
@@ -446,9 +449,14 @@ async function init() {
   state.badges = (await rb.json()).badges;
   for (const b of state.badges) state.badgeById[b.id] = b;
   state.dice = data.dice;
+  // A die missing from the saved inventory is new to the catalogue (a game patch).
+  // First visit, or everything still ticked: tick it like the rest. If some dice are
+  // unticked (a save import or edits by hand), the list is the player's real
+  // inventory, so a new die starts unticked rather than as 6 they don't own.
+  const curated = Object.values(state.inv).some((it) => !it.on);
   for (const d of state.dice) {
     state.byId[d.id] = d;
-    if (!state.inv[d.id]) state.inv[d.id] = { on: true, qty: MAX_QTY };
+    if (!state.inv[d.id]) state.inv[d.id] = { on: !curated, qty: MAX_QTY };
   }
   for (const id of Object.keys(state.inv)) if (!state.byId[id]) delete state.inv[id];
 
@@ -469,6 +477,7 @@ async function init() {
   $("#top-n").value = String(state.topN);
   $("#top-n").addEventListener("change", () => { state.topN = parseInt($("#top-n").value, 10); save(); });
 
+  $("#only-owned").checked = state.onlyOwned;
   $("#search").addEventListener("input", sync);
   $("#only-owned").addEventListener("change", sync);
   $("#btn-all").addEventListener("click", () => { Object.values(state.inv).forEach((it) => { it.on = true; }); sync(); });
