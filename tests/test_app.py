@@ -105,3 +105,18 @@ def test_rate_limited_posts_are_429(monkeypatch):
     r = client.post("/api/evaluate", json=body)
     assert r.status_code == 429 and "detail" in r.json()
     assert client.get("/api/dice").status_code == 200  # reads are never limited
+
+
+def test_nice_setting_lowers_priority():
+    import os
+    import subprocess
+    import sys
+    code = ("import os, threading; base = os.nice(0); import app; seen = []; "
+            "t = threading.Thread(target=lambda: seen.append(os.nice(0))); t.start(); t.join(); "
+            "print(os.nice(0) - base, seen[0] - base)")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "KCD2_NICE": "7"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == ["7", "7"]  # main thread and threads started later

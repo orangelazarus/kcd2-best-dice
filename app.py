@@ -24,6 +24,13 @@ from kcd2dice.savefile import SaveError, read_save
 
 STATIC = Path(__file__).resolve().parent / "static"
 
+# KCD2_NICE: run at lower CPU priority (1-19) so other services on the box come first.
+# Linux sets niceness per thread and new threads inherit it, so this must run at import,
+# on the main thread, before uvicorn's worker threads or numba's thread pool start.
+NICE = int(os.environ.get("KCD2_NICE", "0") or 0)
+if NICE > 0:
+    os.nice(min(NICE, 19))
+
 @asynccontextmanager
 async def lifespan(_app):
     # Compile (or load the cached) numba kernels without blocking startup. The
