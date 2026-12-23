@@ -609,6 +609,11 @@ async function init() {
     if (!state.inv[d.id]) state.inv[d.id] = { on: !curated, qty: MAX_QTY };
   }
   for (const id of Object.keys(state.inv)) if (!state.byId[id]) delete state.inv[id];
+  // Owned dice known (a save imported now or on an earlier visit): dice Henry
+  // doesn't carry start unticked on every load.
+  if (state.ownedDice) {
+    for (const [id, it] of Object.entries(state.inv)) if (!state.ownedDice[id]) it.on = false;
+  }
 
   const note = $("#data-note");
   note.textContent = `Dice odds from the KCD2 ${data.game_version} game files via `;
