@@ -609,6 +609,11 @@ async function init() {
     if (!state.inv[d.id]) state.inv[d.id] = { on: !curated, qty: MAX_QTY };
   }
   for (const id of Object.keys(state.inv)) if (!state.byId[id]) delete state.inv[id];
+  // Owned dice known (a save imported now or on an earlier visit): dice Henry
+  // doesn't carry start unticked on every load.
+  if (state.ownedDice) {
+    for (const [id, it] of Object.entries(state.inv)) if (!state.ownedDice[id]) it.on = false;
+  }
 
   const note = $("#data-note");
   note.textContent = `Dice odds from the KCD2 ${data.game_version} game files via `;
@@ -631,8 +636,15 @@ async function init() {
   ownedToggle(true);
   $("#search").addEventListener("input", sync);
   $("#only-owned").addEventListener("change", sync);
-  $("#btn-all").addEventListener("click", () => { Object.values(state.inv).forEach((it) => { it.on = true; }); sync(); });
-  $("#btn-none").addEventListener("click", () => { Object.values(state.inv).forEach((it) => { it.on = false; }); sync(); });
+  // Only the dice on screen: "Show owned only" and the search box hide the rest.
+  const tickVisible = (on) => {
+    for (const card of document.querySelectorAll(".die-card")) {
+      if (!card.hidden) state.inv[card.dataset.id].on = on;
+    }
+    sync();
+  };
+  $("#btn-all").addEventListener("click", () => tickVisible(true));
+  $("#btn-none").addEventListener("click", () => tickVisible(false));
   $("#btn-reset").addEventListener("click", () => {
     Object.values(state.inv).forEach((it) => { it.on = true; it.qty = MAX_QTY; }); sync();
   });
