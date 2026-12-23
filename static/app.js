@@ -631,8 +631,15 @@ async function init() {
   ownedToggle(true);
   $("#search").addEventListener("input", sync);
   $("#only-owned").addEventListener("change", sync);
-  $("#btn-all").addEventListener("click", () => { Object.values(state.inv).forEach((it) => { it.on = true; }); sync(); });
-  $("#btn-none").addEventListener("click", () => { Object.values(state.inv).forEach((it) => { it.on = false; }); sync(); });
+  // Only the dice on screen: "Show owned only" and the search box hide the rest.
+  const tickVisible = (on) => {
+    for (const card of document.querySelectorAll(".die-card")) {
+      if (!card.hidden) state.inv[card.dataset.id].on = on;
+    }
+    sync();
+  };
+  $("#btn-all").addEventListener("click", () => tickVisible(true));
+  $("#btn-none").addEventListener("click", () => tickVisible(false));
   $("#btn-reset").addEventListener("click", () => {
     Object.values(state.inv).forEach((it) => { it.on = true; it.qty = MAX_QTY; }); sync();
   });
